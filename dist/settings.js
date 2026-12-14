@@ -11,6 +11,17 @@ export const cleanProjectName = name => String(name ?? '').trim() || 'Untitled';
 export function projectFilename(name) {
   return `${cleanProjectName(name).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')}.iltool`;
 }
+// Fixed presets in projects through 1.5.3, including the original circular phase.
+const presets = {
+  vertical: ['90', '0'], horizontal: ['0', '0'], diagonal: ['45', '0'],
+  'diagonal-minus': ['-45', '0'], circular: ['0', '1']
+};
+export function polarizationSettings(saved) {
+  const [polarizationAngle, ellipticity] = Object.hasOwn(presets, saved.incidentPolarization)
+    ? presets[saved.incidentPolarization] : [saved.polarizationAngle ?? '90', saved.ellipticity ?? '0'];
+  return { incidentPolarization: 'custom', polarizationAngle, ellipticity };
+}
+
 export function projectFingerprint(settings) {
   const { timeSeconds, running, projectSavedFingerprint, selectionMode, schemaVersion, presetVersion, paletteVersion, autoFramingVersion, ...values } = settings;
   // A 1.x project with the new defaults still matches its saved fingerprint.
@@ -21,6 +32,16 @@ export function projectFingerprint(settings) {
   if (values.normalizeBrightness === false) delete values.normalizeBrightness;
   if (values.combineReal === false) delete values.combineReal;
   if (values.fieldComponent === 'y') delete values.fieldComponent;
+  // Preserve the saved state indicator when migrating a fixed preset.
+  if (values.incidentPolarization === 'custom') {
+    const preset = Object.keys(presets).find(key =>
+      presets[key][0] === values.polarizationAngle && presets[key][1] === values.ellipticity);
+    if (preset) {
+      values.incidentPolarization = preset;
+      delete values.polarizationAngle;
+      delete values.ellipticity;
+    }
+  }
   if (values.incidentPolarization === 'vertical') delete values.incidentPolarization;
   return JSON.stringify({ ...values, rows: values.rows.map(({ selected, ...row }) => {
     if (row.efficiencyTE === row.efficiency) delete row.efficiencyTE;
@@ -46,6 +67,8 @@ export function parseSettings(text) {
       || s.combineReal !== undefined && typeof s.combineReal !== 'boolean'
       || s.fieldComponent !== undefined && !['x', 'y', 'z'].includes(s.fieldComponent)
       || s.incidentPolarization !== undefined && !validIncident(s.incidentPolarization)
+      || s.polarizationAngle !== undefined && !numericText(s.polarizationAngle)
+      || s.ellipticity !== undefined && !numericText(s.ellipticity)
       || s.phaseSeed !== undefined && !validPhaseSeed(s.phaseSeed)
       || s.wavelengthSamples !== undefined && !validSamples(s.wavelengthSamples)
       || s.varValue !== undefined && !(Number.isFinite(s.varValue) && s.varValue >= 0 && s.varValue <= 1)

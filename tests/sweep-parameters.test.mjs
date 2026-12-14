@@ -54,7 +54,7 @@ for (const [changes, settings] of [
 console.log('Passed: independent slider evaluation, phase anchoring, linked geometry, invalid steps and conflicts.');
 
 // Verify both raw project data and the state rebuilt at the saved position.
-function reopen(source, value) {
+function reopenProject(source, value) {
   const camera = { x: 0, y: 0, zoom: 1 };
   const full = { schemaVersion: 3, autoFramingVersion: 1, paletteVersion: 1, presetVersion: 'test',
     view: 'intensity', fieldViewport: camera, layoutViewport: camera, timeSeconds: 0, playbackSpeed: 1,
@@ -65,9 +65,31 @@ function reopen(source, value) {
   assert.equal(saved.varValue, value);
   assert.deepEqual(resolveProject(saved).rows, evaluated.rows);
   assert.deepEqual(createSweepResolver(saved)(value).rows, evaluated.rows);
-  return saved.rows[0];
+  return saved;
 }
 
+const polarized = { ...project, incidentPolarization: 'custom', polarizationAngle: '90*var', ellipticity: '2*var-1' };
+const states = createSweepResolver(polarized);
+for (const [value, angle, epsilon] of [[0, '0', '-1'], [.5, '45', '0'], [1, '90', '1']]) {
+  const saved = reopenProject(polarized, value);
+  assert.equal(saved.polarizationAngle, polarized.polarizationAngle);
+  assert.equal(saved.ellipticity, polarized.ellipticity);
+  const restored = createSweepResolver(saved);
+  for (const result of [states(value), resolveProject(saved), restored(value)]) {
+    assert.equal(result.incidentPolarization, 'custom');
+    assert.equal(result.polarizationAngle, angle);
+    assert.equal(result.ellipticity, epsilon);
+  }
+  assert.equal(restored(1 - value).ellipticity, states(1 - value).ellipticity);
+}
+for (const ellipticity of ['2*var', '-2*var']) {
+  const evaluate = createSweepResolver({ ...polarized, ellipticity });
+  assert.throws(() => evaluate(1), /ellipticity/i);
+  assert.equal(Math.abs(Number(evaluate(.5).ellipticity)), 1);
+}
+assert.throws(() => createSweepResolver({ ...polarized, polarizationAngle: '90/(1-var)' })(1), /angle/i);
+
+const reopen = (source, value) => reopenProject(source, value).rows[0];
 const phaseSweep = { ...snapshot, rows: [{ ...snapshot.rows[0], radius: `${row.radius}+.2` }] };
 const frame = reopen(phaseSweep, 1);
 assert.equal(frame.phase, phaseSweep.rows[0].phase);

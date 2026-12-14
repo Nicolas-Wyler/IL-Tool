@@ -23,6 +23,10 @@ export function resolveRow(row, value) {
 }
 export function resolveProject(project) {
   return { ...project, ...resolved({ spreadPercent: '0', ...project }, masterNames, project.varValue),
+    ...(project.incidentPolarization === 'custom' && {
+      polarizationAngle: expressionValue(project.polarizationAngle ?? '90', project.varValue).text,
+      ellipticity: expressionValue(project.ellipticity ?? '0', project.varValue).text
+    }),
     rows: project.rows.map(row => resolveRow(row, project.varValue)) };
 }
 
@@ -32,6 +36,7 @@ export function inRange(name, value, wavelength) {
     case 'wavelength': case 'gratingWidth': return value > 0;
     case 'spreadPercent': case 'workingDistance': case 'radius': return value >= 0;
     case 'pitch': return value > 0 && (!Number.isFinite(wavelength) || value > wavelength);
+    case 'ellipticity': return Math.abs(value) <= 1;
     case 'theta': return Math.abs(value) < 90;
     case 'efficiency': case 'efficiencyTE': return value >= 0 && value <= 1;
     default: return true;
@@ -50,8 +55,8 @@ export function restoreInvalidFields(form, indices) {
   });
 }
 
-export function inspectParameters(form, mode, event) {
-  const fields = [...form.querySelectorAll('[data-parameter]')];
+export function inspectParameters(form, mode, event, extraFields = []) {
+  const fields = [...form.querySelectorAll('[data-parameter]'), ...extraFields];
   const invalid = new Set(), variables = new Set();
   const master = {}, groups = new Map();
   const wavelength = expressionValue(numberText(form.elements.wavelength)).value;

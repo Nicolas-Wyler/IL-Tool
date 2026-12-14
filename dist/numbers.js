@@ -42,7 +42,7 @@ export function setNumber(input, value) {
   // Expressions still show their evaluated value when the field loses focus.
   const displayValue = result.text === raw && input.dataset.derived !== 'true' ? raw : result.value;
   input.value = editing || !Number.isFinite(result.value) || input.getAttribute('aria-invalid') === 'true'
-    ? raw : formatNumber(displayValue, ['radius', 'pathLength', 'spreadPercent', 'wavelength'].includes(input.name) ? 6 : 2);
+    ? raw : formatNumber(displayValue, ['radius', 'pathLength', 'spreadPercent', 'wavelength', 'polarizationAngle', 'ellipticity'].includes(input.name) ? 6 : 2);
 }
 const fields = 'input[data-parameter], input[type="number"]';
 export function formatNumbers(root = document) {

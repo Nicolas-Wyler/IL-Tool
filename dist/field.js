@@ -10,7 +10,27 @@ export const incidentFields = {
   'diagonal-minus': { x: [h, 0], y: [-h, 0] },
   circular: { x: [h, 0], y: [0, h] }
 };
-export const validIncident = value => typeof value === 'string' && Object.hasOwn(incidentFields, value);
+export const validIncident = value => typeof value === 'string' && (value === 'custom' || Object.hasOwn(incidentFields, value));
+
+// Match the legacy axes and diagonals exactly, including dark projections.
+const octants = [1, h, 0, -h, -1, -h, 0, h];
+function direction(degrees) {
+  const d = wrapDegrees(degrees);
+  if (d % 45 === 0) return [octants[d / 45 % 8], octants[(d / 45 + 6) % 8]];
+  const angle = d * Math.PI / 180;
+  return [Math.cos(angle), Math.sin(angle)];
+}
+
+export function incidentJones(incident = 'vertical', angleDeg = 90, ellipticity = 0) {
+  if (incident !== 'custom') return incidentFields[incident];
+  // Rotate (1, iε) into the laboratory basis. At ε = ±1 a rotation
+  // changes only the global phase, which matters for instantaneous fields.
+  const [c, s] = direction(angleDeg);
+  const major = Math.abs(ellipticity) === 1 ? h : 1 / Math.hypot(1, ellipticity);
+  const minor = major * ellipticity;
+  const pair = (u, v) => [major * u, minor && v ? minor * v : 0];
+  return { x: pair(c, -s), y: pair(s, c) };
+}
 
 export function wrapDegrees(value) {
   const wrapped = value % 360;
