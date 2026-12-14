@@ -10,27 +10,41 @@ export function parseExpression(text) {
   if (text.length > MAX_LENGTH) throw new Error(`Use at most ${MAX_LENGTH} characters.`);
 
   // Sticky matching keeps every character accounted for, including invalid tokens.
-  const operand = /\s*(?:([+-])\s*)?(var\b|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*/y;
-  const steps = [];
-  let operator = '+', usesVar = false;
-  while (true) {
-    const start = operand.lastIndex;
-    const match = operand.exec(text);
-    if (!match) throw new Error(`Expected a number or var at position ${start + 1}.`);
-    const [, sign, token] = match;
-    if (token === 'var') usesVar = true;
-    steps.push({ operator, negative: sign === '-', number: token === 'var' ? null : Number(token) });
-    if (operand.lastIndex === text.length) break;
-    operator = text[operand.lastIndex++];
-    if (!'+-*/'.includes(operator)) throw new Error(`Expected +, -, * or / at position ${operand.lastIndex}.`);
+  const operand = /\s*(?:([+-])\s*)?(\(|var\b|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)/y;
+  const separator = /\s*([+*/)-]|$)/y;
+  let cursor = 0, usesVar = false;
+
+  // Each parenthesized group acts as a single operand in its enclosing group.
+  function readGroup(terminator) {
+    const steps = [];
+    let operator = '+';
+    while (true) {
+      operand.lastIndex = cursor;
+      const match = operand.exec(text);
+      if (!match) throw new Error(`Expected a number, var or ( at position ${cursor + 1}.`);
+      cursor = operand.lastIndex;
+      const [, sign, token] = match;
+      if (token === 'var') usesVar = true;
+      const group = token === '(' ? readGroup(')') : null;
+      const number = token === 'var' || group ? null : Number(token);
+      steps.push({ operator, negative: sign === '-', number, group });
+
+      separator.lastIndex = cursor;
+      const next = separator.exec(text);
+      if (!next) throw new Error(`Expected an operator at position ${cursor + 1}.`);
+      cursor = separator.lastIndex;
+      operator = next[1];
+      if (operator === terminator) return steps;
+      if (!operator) throw new Error('Missing closing parenthesis.');
+      if (operator === ')') throw new Error('Unexpected closing parenthesis.');
+    }
   }
 
-  function evaluate(value) {
-    if (usesVar && !Number.isFinite(value)) throw new Error('Enter a finite value for var.');
+  function evaluateGroup(steps, value) {
     // Finish each product before adding it to the running sum.
     let sum = 0, term = 0;
-    for (const { operator, negative, number } of steps) {
-      const n = finite(number ?? value);
+    for (const { operator, negative, number, group } of steps) {
+      const n = group ? evaluateGroup(group, value) : finite(number ?? value);
       const factor = negative ? -n : n;
       if (operator === '*') term = finite(term * factor);
       else if (operator === '/') {
@@ -42,6 +56,12 @@ export function parseExpression(text) {
       }
     }
     return finite(sum + term);
+  }
+
+  const steps = readGroup('');
+  function evaluate(value) {
+    if (usesVar && !Number.isFinite(value)) throw new Error('Enter a finite value for var.');
+    return evaluateGroup(steps, value);
   }
   return { usesVar, evaluate };
 }
