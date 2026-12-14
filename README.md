@@ -1,6 +1,6 @@
 # IL Tool
 
-Interference lithography visualizer with linked wave/grating parameters, spectrally averaged intensity, instantaneous field views, mask layout, playback, and project export/import.
+Interference lithography visualizer with linked wave/grating parameters, polarization, spectrally averaged intensity, instantaneous vector field views, mask layout, playback, and project export/import.
 
 [Open IL Tool](https://nicolas-wyler.github.io/IL-Tool/)
 
@@ -11,6 +11,29 @@ Changing distance moves the entire grating and its projected footprint. It also 
 Changing the phase picks the nearest nonnegative distance to the position at the start of the edit. At zero diffraction angle, translating the grating cannot shift the phase, so the two fields remain independent. Projects and pastes that supply both values explicitly keep them until you edit one.
 
 Changing a row’s pitch or diffraction angle recalculates both values for that row. Changing the mask-wafer gap recalculates both for every row. Wavelength changes recalculate phase in both modes and distance only in pitch mode. Recalculation replaces any previous override in the affected cells, including formulas. Unrelated edits leave overrides in place.
+
+### Polarization
+
+**Settings → Incident polarization** sets the incoming electric field to vertical (y, default) or horizontal (x). The plot uses x to the right and y up. The z axis points from the mask to the wafer.
+
+Each grating has two **Efficiency η** inputs, TM then TE. Both accept fractions from 0 to 1, including formulas. Older projects copy their original efficiency into both cells. Their patterns may change because the calculation now accounts for field direction.
+
+At normal incidence each grating defines its own TM and TE directions. TE is parallel to the grooves. The incident TM component points across them. For vertical illumination, the input power fractions for an azimuth α are sin²α for TM and cos²α for TE. Horizontal illumination swaps these fractions. A 45° grating receives half of each before diffraction losses. The layout weights each footprint by the sum of these fractions multiplied by their respective efficiencies.
+
+The solver keeps the signs of the incident projections. It multiplies each by the square root of its efficiency, following the original relative field convention. The two contributions share the row's initial phase. The model assumes no conversion between TE and TM and no extra phase shift between them. At each wavelength the outgoing TE direction stays along the grooves and the TM direction tilts so that the electric field is perpendicular to the propagation direction. The solver adds the fields in common x, y and z coordinates. TE from one grating can interfere with TM from another when their electric fields overlap.
+
+| View | Component selector | Display |
+| --- | --- | --- |
+| Complex field | x, y, z | Phase and squared magnitude of one component |
+| Phase | x, y, z | Phase of one component |
+| [Re(Ẽ)]² | x, y, z, Combined | Squared real component or the sum of the three squared real components at one instant |
+| &#124;Ẽ&#124;² | Disabled | Time average of the sum of the three squared magnitudes |
+
+The complex field and phase views return to the last selected axis. The vector has no single scalar phase. The exposure view represents relative electric-field intensity. It does not model absorption in the resist.
+
+**Contrast** above the table is the Michelson contrast `(max − min) / (max + min)` of the raw exposure intensity over the visible field. Hover over the number for the extrema. A dark field shows a dash. Panning or zooming can change the sampled extrema. Playback, component selection and brightness normalization leave the contrast unchanged. The export records the same statistic on the exported grid, which may differ slightly at a different resolution.
+
+**Normalize** appears inside the field plot with the Home button. It linearly maps each frame’s dimmest and brightest pixels to 0 and 1 for the complex field, real part squared and exposure views. A constant positive image uses full brightness and a dark image remains black. Phase is unchanged. The checkbox also affects PNG exports. Leave it off to compare brightness across time or components. Turn it on to see weak components such as z.
 
 ### Wavelength spread
 
@@ -23,14 +46,14 @@ Changing a row’s pitch or diffraction angle recalculates both values for that 
 All four field views use the same spectrum. The spectral power follows the central lobe of sinc² in wavelength, cut off at its first zeros. The solver samples equal-width bins at their midpoints and normalizes the weights to sum to one.
 
 - **|Ẽ|²** shows the long-exposure intensity. The solver adds all grating fields at each wavelength, squares the magnitude, then averages intensities with the spectral power weights. It evaluates the equivalent pairwise interference terms once per image. The result is independent of seed and playback time.
-- **Complex field**, **Phase** and **[Re(Ẽ)]²** show one instant of the same field. The solver multiplies each wavelength's field by `√weight × exp(iφ − iωt)` and sums over wavelengths. Hue gives the instantaneous phase. Phase is undefined at zero field, shown in black. Twice the long-time average of the real part squared gives the exposure intensity in this convention.
+- **Complex field**, **Phase** and **[Re(Ẽ)]²** show one instant of the same field. The solver multiplies each wavelength's field by `√weight × exp(iφ − iωt)` and sums over wavelengths. Hue gives the instantaneous phase. Phase is undefined at zero field, shown in black. Twice the long-time average of **[Re(Ẽ)]² → Combined** gives the total exposure intensity in this convention.
 - **Settings → Spectral phase seed** chooses a reproducible set of starting phases. Each wavelength gets one random phase shared across the gratings. The power spectrum alone leaves these phases unknown, so the animation shows one possible waveform. Changing the sample count also changes that waveform. Use the exposure view for convergence checks.
 
-The scalar model assumes full beam overlap, spatial coherence across gratings at each wavelength, fixed efficiencies and propagating orders throughout the band. It keeps the transverse wavevector fixed for each grating. At the wafer origin the row phase is `φ₀ + g[kz(λ) − kz(λ₀)]`. This lets the solver sum the spectral coefficients once per pitch for each frame. The mask footprint still shows the central wavelength.
+The vector model assumes full beam overlap, spatial coherence across gratings at each wavelength, fixed efficiencies and propagating orders throughout the band. It keeps the transverse wavevector fixed for each grating. At the wafer origin the row phase is `φ₀ + g[kz(λ) − kz(λ₀)]`. The solver evaluates the propagation factors once per pitch and projects each grating at each wavelength. The mask footprint still shows the central wavelength.
 
-Instantaneous peaks can exceed the usual monochromatic maximum. For broadband complex and real-squared images, the brightness curve is `x / (x + 0.5)`, where x is the squared magnitude or squared real part divided by the usual intensity scale. The midpoint corresponds to x = 0.5. The curve stays fixed during playback. The exposure and single-wavelength images keep their linear scale.
+With Normalize off, the reference intensity is the square of the sum of the individual field amplitudes, with a minimum reference of one. The exposure and single-wavelength views use a linear scale. Instantaneous broadband peaks can exceed the reference, so the complex and real-squared views use `x / (x + 0.5)`, where x is the displayed quantity divided by that reference.
 
-When spread is positive, `spectrum.csv` records each wavelength, power weight and starting phase in radians. The intensity files contain the spectral mean. All other field files use one common snapshot. CSV values are raw. The project saves the phase seed and time. Pause before exporting to reopen at the exact frame, since an exported running project resumes playback on load. `metadata.json` includes the phase convention, brightness mapping, spectral parameters, coherence length estimate and geometric path lengths.
+When spread is positive, `spectrum.csv` records each wavelength, power weight and starting phase in radians. `polarization.csv` lists each grating’s TM and TE efficiencies and relative power contributions before interference. The intensity files contain the spectral mean. The complex and phase files use the last selected axis. The real-squared files respect the Combined selection. All other field files use one common snapshot. CSV values are raw. The project saves the phase seed and time. Pause before exporting to reopen at the exact frame, since an exported running project resumes playback on load. `metadata.json` includes the phase convention, brightness mapping, spectral parameters, coherence length estimate and geometric path lengths.
 
 ### Sweeping a parameter
 
@@ -39,6 +62,19 @@ Enter `360*var` in one initial phase cell to sweep a full cycle. The shared slid
 Different gratings and independent inputs can use the same slider. A grating cannot use `var` in both phase and distance, or in a quantity and a parameter that determines it. Invalid entries turn red and both plots stay blank until every input is valid. Fields that do not depend on the invalid entry continue to update. Projects preserve expressions and the slider position. Plots and CSV exports use the evaluated values.
 
 The intensity view |Ẽ|² disables playback because its result is time-independent. Changing parameters still updates the plot.
+
+### Exporting a sweep
+
+**Settings → Sweep positions (var)** defaults to 100. Without a formula using `var`, Export saves a single dataset. Set the count to 1 to save just the current position even when a formula uses `var`.
+
+For a sweep, choose 2 to 10,001 positions. The exporter includes both endpoints and rounds each evenly spaced value to the nearest slider stop. All steps use the captured time, phase seed, viewport zoom and export resolution. The original project and current view remain at the top level of the ZIP. Loading the ZIP restores that project and slider position.
+
+- `sweep.csv` lists every position, its folder, evaluated optical parameters for every grating, intensity extrema and contrast.
+- Each valid `sweep/00001/`-style folder includes its own project, the mask, all four PNGs, the raw grid data, coordinates and polarization data. The project retains the expressions. `metadata.json` records the evaluated values, plot bounds and settings. A nonzero spread adds `spectrum.csv`.
+- In every dataset, `complex-real.csv` and `complex-imaginary.csv` hold the axis named in `metadata.json` under `polarization.component`. The other two components have axis suffixes, for example `complex-real-z.csv`.
+- An invalid position gets an entry in `sweep.csv` and an `error.txt` with the attempted inputs. The rest of the sweep continues.
+
+Large sweeps can take several minutes and use multiple gigabytes. Browsers with a file picker can stream large sweeps directly to disk. Other browsers build a download and may run out of space. Reduce **Export resolution** or **Sweep positions** for smaller files. Use **Cancel** in the progress indicator to stop an export.
 
 ### Installation and use
 

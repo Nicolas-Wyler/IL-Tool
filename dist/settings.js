@@ -1,6 +1,6 @@
 import { validExpression } from './expressions.js';
 import { readProjectFile } from './project-import.js';
-import { validResolution, validSamples, DEFAULT_SAMPLES, validPhaseSeed, DEFAULT_PHASE_SEED } from './preferences.js';
+import { validResolution, validSamples, DEFAULT_SAMPLES, validPhaseSeed, DEFAULT_PHASE_SEED, validPositions, DEFAULT_POSITIONS } from './preferences.js';
 const FORMAT = 'IL Tool';
 const VERSION = 1;
 const views = ['complex', 'intensity', 'phase', 'realSquared'];
@@ -16,7 +16,15 @@ export function projectFingerprint(settings) {
   if (values.spreadPercent === '0') delete values.spreadPercent;
   if (values.phaseSeed === DEFAULT_PHASE_SEED) delete values.phaseSeed;
   if (values.wavelengthSamples === DEFAULT_SAMPLES) delete values.wavelengthSamples;
-  return JSON.stringify({ ...values, rows: values.rows.map(({ selected, ...row }) => row) });
+  if (values.sweepPositions === DEFAULT_POSITIONS) delete values.sweepPositions;
+  if (values.normalizeBrightness === false) delete values.normalizeBrightness;
+  if (values.combineReal === false) delete values.combineReal;
+  if (values.fieldComponent === 'y') delete values.fieldComponent;
+  if (values.incidentPolarization === 'vertical') delete values.incidentPolarization;
+  return JSON.stringify({ ...values, rows: values.rows.map(({ selected, ...row }) => {
+    if (row.efficiencyTE === row.efficiency) delete row.efficiencyTE;
+    return row;
+  }) });
 }
 export function serializeSettings(settings) {
   const { projectSavedFingerprint, ...saved } = settings;
@@ -32,11 +40,17 @@ export function parseSettings(text) {
       || !['wave', 'pitch'].includes(s.editMode) || !views.includes(s.view)
       || !['wavelength', 'workingDistance', 'gratingWidth'].every(key => numericText(s[key]))
       || s.spreadPercent !== undefined && !numericText(s.spreadPercent)
+      || s.sweepPositions !== undefined && !validPositions(s.sweepPositions)
+      || s.normalizeBrightness !== undefined && typeof s.normalizeBrightness !== 'boolean'
+      || s.combineReal !== undefined && typeof s.combineReal !== 'boolean'
+      || s.fieldComponent !== undefined && !['x', 'y', 'z'].includes(s.fieldComponent)
+      || s.incidentPolarization !== undefined && !['vertical', 'horizontal'].includes(s.incidentPolarization)
       || s.phaseSeed !== undefined && !validPhaseSeed(s.phaseSeed)
       || s.wavelengthSamples !== undefined && !validSamples(s.wavelengthSamples)
       || s.varValue !== undefined && !(Number.isFinite(s.varValue) && s.varValue >= 0 && s.varValue <= 1)
       || !Array.isArray(s.rows) || s.rows.length > 10000
       || !s.rows.every(row => row && ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'].every(key => numericText(row[key]))
+        && (row.efficiencyTE === undefined || numericText(row.efficiencyTE))
         && /^#[0-9a-f]{6}$/i.test(row.color)
         && ['manualColor', 'manualPhase', 'manualRadius'].every(key => row[key] === undefined || typeof row[key] === 'boolean')
         && typeof row.selected === 'boolean' && [-1, 1].includes(row.angleSign))

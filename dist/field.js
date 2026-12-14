@@ -80,37 +80,63 @@ export function phaseRGB(phase) {
 
 const phasePalette = Array.from({ length: 4096 }, (_, i) => phaseRGB(TAU * i / 4096));
 
-export function intensityLabel(mode, spectral) {
-  if (spectral && mode === 'complex') return '|Ẽ(t)|² · mid 0.5';
-  if (spectral && mode === 'realSquared') return '[Re(Ẽ(t))]² · mid 0.5';
-  if (mode === 'realSquared') return '[Re(Ẽ)]² (a.u.)';
-  return mode === 'intensity' && spectral ? '⟨|Ẽ|²⟩ (a.u.)' : '|Ẽ|² (a.u.)';
+// Michelson contrast uses the raw long-exposure raster, before any
+// display mapping. A dark image has no defined contrast.
+export function exposureStats(intensities) {
+  let min = Infinity, max = 0;
+  for (let i = 0; i < intensities.length; i++) {
+    min = Math.min(min, intensities[i]);
+    max = Math.max(max, intensities[i]);
+  }
+  if (!intensities.length) min = 0;
+  return { min, max, contrast: max > 0 ? (max - min) / (max + min) : null };
 }
 
-export function intensityMax(mode, spectral) {
-  return spectral && (mode === 'complex' || mode === 'realSquared') ? '∞' : '1';
+export function intensityLabel(mode, spectral, component, normalize = false) {
+  const field = spectral ? 'Ẽ(t)' : 'Ẽ';
+  const value = mode === 'realSquared' ? '[Re(' + field + ')]²' : '|' + field + '|²';
+  const name = mode === 'intensity' ? (spectral ? '⟨|Ẽ|²⟩' : '|Ẽ|²')
+    : value + ' · ' + (component === 'combined' ? 'Σ xyz' : component);
+  return name + (normalize ? ' · normalized' : spectral && mode !== 'intensity' ? ' · mid 0.5' : ' (a.u.)');
 }
 
-// Instantaneous beating can exceed the monochromatic constructive bound.
-// Use a fixed curve across all frames. CSV values stay linear.
-function brightnessFor(value, ceiling, compress) {
-  return compress ? value / (value + .5 * ceiling) : Math.min(1, value / ceiling);
+export function intensityMax(mode, spectral, normalize = false) {
+  return !normalize && spectral && (mode === 'complex' || mode === 'realSquared') ? '∞' : '1';
 }
 
-export function colorField(real, imaginary, mode, ceiling, data, averaged = null, spectral = false) {
-  const compress = spectral && mode !== 'intensity';
-  const intensityMap = mode === 'intensity' && averaged;
+// Only the displayed brightness changes. Use the same scalar quantity for
+// range detection and color mapping, including the full vector sums.
+export function colorField(real, imaginary, mode, ceiling, data, averaged = null, spectral = false,
+    { realTotal = null, normalize = false } = {}) {
+  const phaseOnly = mode === 'phase';
+  const totals = mode === 'intensity' ? averaged : mode === 'realSquared' ? realTotal : null;
+  const valueAt = totals ? i => totals[i] : mode === 'realSquared' ? i => real[i] ** 2
+    : i => real[i] ** 2 + imaginary[i] ** 2;
+  const stretch = normalize && !phaseOnly;
+  let min = 0, max = ceiling;
+  if (stretch) {
+    min = Infinity; max = 0;
+    for (let i = 0; i < real.length; i++) {
+      const value = valueAt(i);
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    // Flat images have no contrast to stretch. Avoid amplifying roundoff
+    // in a constant plane wave or at a field null.
+    if (max <= ceiling * 1e-24) { min = 0; max = ceiling; }
+    else if (max - min <= max * 1e-11) min = 0;
+  }
+  const compress = !stretch && spectral && mode !== 'intensity';
   for (let index = 0; index < real.length; index++) {
-    const re = real[index], im = imaginary[index], raw = intensityMap ? intensityMap[index] : re * re + im * im;
-    const intensity = raw > ceiling * 1e-24 ? raw : 0, offset = index * 4;
-    if (mode === 'complex' || mode === 'phase') {
-      const brightness = intensity === 0 ? 0 : mode === 'complex' ? brightnessFor(intensity, ceiling, compress) : 1;
-      const turn = ((Math.atan2(im, re) / TAU) % 1 + 1) % 1;
+    const value = valueAt(index), offset = index * 4;
+    const brightness = value <= ceiling * 1e-24 ? 0 : phaseOnly ? 1
+      : compress ? value / (value + .5 * ceiling) : Math.min(1, (value - min) / (max - min));
+    if (mode === 'complex' || phaseOnly) {
+      const turn = ((Math.atan2(imaginary[index], real[index]) / TAU) % 1 + 1) % 1;
       const color = phasePalette[Math.floor(turn * phasePalette.length)];
       for (let channel = 0; channel < 3; channel++) data[offset + channel] = Math.round(color[channel] * brightness);
     } else {
-      const value = mode === 'intensity' ? intensity : intensity === 0 ? 0 : re * re;
-      data[offset] = data[offset + 1] = data[offset + 2] = Math.round(255 * brightnessFor(value, ceiling, compress));
+      data[offset] = data[offset + 1] = data[offset + 2] = Math.round(255 * brightness);
     }
     data[offset + 3] = 255;
   }

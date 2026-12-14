@@ -3,46 +3,235 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
   return value >>> 0;
 });
-export function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
+export function crc32(bytes, previous = 0) {
+  let crc = previous ^ 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-// Standard ZIP, stored entries: no network dependency or proprietary reader.
-export async function zipFiles(files) {
-  const parts = [], directory = []; let offset = 0, directorySize = 0;
-  const header = size => { const bytes = new Uint8Array(size); return { bytes, view: new DataView(bytes.buffer) }; };
-  for (const file of files) {
-    const name = encoder.encode(file.name);
-    const bytes = typeof file.data === 'string' ? encoder.encode(file.data)
-      : file.data instanceof Uint8Array ? file.data : new Uint8Array(await file.data.arrayBuffer());
-    const crc = crc32(bytes), local = header(30), central = header(46);
-    local.view.setUint32(0, 0x04034b50, true); local.view.setUint16(4, 20, true);
-    local.view.setUint16(6, 0x800, true); local.view.setUint16(12, 33, true);
-    local.view.setUint32(14, crc, true); local.view.setUint32(18, bytes.length, true);
-    local.view.setUint32(22, bytes.length, true); local.view.setUint16(26, name.length, true);
-    central.view.setUint32(0, 0x02014b50, true); central.view.setUint16(4, 20, true); central.view.setUint16(6, 20, true);
-    central.view.setUint16(8, 0x800, true); central.view.setUint16(14, 33, true);
-    central.view.setUint32(16, crc, true); central.view.setUint32(20, bytes.length, true); central.view.setUint32(24, bytes.length, true);
-    central.view.setUint16(28, name.length, true); central.view.setUint32(42, offset, true);
-    parts.push(local.bytes, name, bytes); directory.push(central.bytes, name);
-    offset += 30 + name.length + bytes.length; directorySize += 46 + name.length;
+const MAX16 = 0xffff, MAX32 = 0xffffffff;
+const CHUNK = 256 * 1024;
+function record(size, signature) {
+  const view = new DataView(new ArrayBuffer(size));
+  view.setUint32(0, signature, true);
+  return view;
+}
+const bytesOf = view => new Uint8Array(view.buffer);
+
+function entryHeader(entry, central) {
+  const { name, offset, method, crc, packed, size } = entry;
+  const extended = offset >= MAX32, extra = central && extended ? 12 : 0;
+  const fixed = central ? 46 : 30, base = central ? 6 : 4;
+  const view = record(fixed + name.length + extra, central ? 0x02014b50 : 0x04034b50);
+  const version = extra ? 45 : 20;
+  if (central) view.setUint16(4, version, true);
+  view.setUint16(base, version, true);
+  view.setUint16(base + 2, 0x800 | (method ? 8 : 0), true); // UTF-8, data descriptor for DEFLATE
+  view.setUint16(base + 4, method, true);
+  view.setUint16(base + 8, 33, true); // 1980-01-01
+  view.setUint32(base + 10, crc, true);
+  view.setUint32(base + 14, packed, true);
+  view.setUint32(base + 18, size, true);
+  view.setUint16(base + 22, name.length, true);
+  view.setUint16(base + 24, extra, true);
+  const bytes = bytesOf(view);
+  bytes.set(name, fixed);
+  if (central) view.setUint32(42, Math.min(offset, MAX32), true);
+  if (extra) {
+    const start = fixed + name.length;
+    view.setUint16(start, 1, true); // ZIP64 extra, only the local header offset overflowed
+    view.setUint16(start + 2, 8, true);
+    view.setBigUint64(start + 4, BigInt(offset), true);
   }
-  const end = header(22); end.view.setUint32(0, 0x06054b50, true);
-  end.view.setUint16(8, files.length, true); end.view.setUint16(10, files.length, true);
-  end.view.setUint32(12, directorySize, true); end.view.setUint32(16, offset, true);
-  return new Blob([...parts, ...directory, end.bytes], { type: 'application/zip' });
+  return bytes;
 }
 
-export function matrixCSV(width, height, value) {
-  const lines = [];
+function directoryEnd(count, start, size) {
+  const extended = count >= MAX16 || start >= MAX32 || size >= MAX32;
+  const end = extended ? 76 : 0;
+  const view = record(end + 22, extended ? 0x06064b50 : 0x06054b50);
+  if (extended) {
+    view.setBigUint64(4, 44n, true);
+    view.setUint16(12, 45, true);
+    view.setUint16(14, 45, true);
+    view.setBigUint64(24, BigInt(count), true);
+    view.setBigUint64(32, BigInt(count), true);
+    view.setBigUint64(40, BigInt(size), true);
+    view.setBigUint64(48, BigInt(start), true);
+    view.setUint32(56, 0x07064b50, true);
+    view.setBigUint64(64, BigInt(start + size), true);
+    view.setUint32(72, 1, true);
+    view.setUint32(end, 0x06054b50, true);
+  }
+  view.setUint16(end + 8, Math.min(count, MAX16), true);
+  view.setUint16(end + 10, Math.min(count, MAX16), true);
+  view.setUint32(end + 12, Math.min(size, MAX32), true);
+  view.setUint32(end + 16, Math.min(start, MAX32), true);
+  return bytesOf(view);
+}
+
+// Keeping directory generation separate also lets large offsets be checked
+// without allocating a multi-gigabyte archive.
+export function* zipDirectory(entries, start) {
+  let size = 0;
+  for (const entry of entries) {
+    const bytes = entryHeader(entry, true);
+    size += bytes.length;
+    yield bytes;
+  }
+  yield directoryEnd(entries.length, start, size);
+}
+
+// Coalesce short DEFLATE blocks and directory records before writing them.
+function bufferedSink(emit) {
+  let blocks = [], length = 0;
+  async function flush() {
+    if (!length) return;
+    const bytes = blocks.length === 1 ? blocks[0] : new Uint8Array(length);
+    if (blocks.length > 1) {
+      let cursor = 0;
+      for (const block of blocks) { bytes.set(block, cursor); cursor += block.length; }
+    }
+    blocks = []; length = 0;
+    await emit(bytes);
+  }
+  return {
+    write(chunk) {
+      blocks.push(chunk); length += chunk.length;
+      if (length >= CHUNK) return flush();
+    },
+    close: flush
+  };
+}
+
+// Matrix values are generated only when the compressor or disk is ready.
+async function* chunksOf(data) {
+  if (typeof data === 'string') yield encoder.encode(data);
+  else if (data instanceof Uint8Array) yield data;
+  else if (data instanceof Blob) {
+    for (let i = 0; i < data.size; i += CHUNK) yield new Uint8Array(await data.slice(i, i + CHUNK).arrayBuffer());
+  } else {
+    for await (const part of data) yield typeof part === 'string' ? encoder.encode(part) : part;
+  }
+}
+
+function compressorFor(name, data) {
+  const size = typeof data === 'string' ? data.length : data.size ?? data.byteLength;
+  if (size < 512 || !/\.(csv|json|iltool|txt|svg|xml|html|md)$/i.test(name)) return null;
+  try { return new CompressionStream('deflate-raw'); } catch { return null; }
+}
+
+// add() calls must be awaited in order. With a sink, ownership of the stream
+// (including close/abort) stays with the caller. Otherwise only Blob handles
+// and central directory records survive between files.
+export function createZipWriter({ write, compress = false } = {}) {
+  const parts = [], directory = [];
+  let offset = 0, closed = false, busy = false;
+  async function emit(bytes) {
+    offset += bytes.length;
+    if (write) await write(bytes);
+    else parts.push(new Blob([bytes]));
+  }
+  async function add(filename, data) {
+    if (closed || busy) throw new Error('ZIP writer is closed or busy.');
+    busy = true;
+    try {
+      const name = encoder.encode(filename);
+      if (!name.length || name.length > MAX16) throw new Error('Invalid ZIP entry name.');
+      const compressor = compress && compressorFor(filename, data);
+      const entry = { name, offset, method: compressor ? 8 : 0, crc: 0, packed: 0, size: 0 };
+      const input = chunksOf(data);
+      function account(chunk) {
+        entry.size += chunk.length;
+        if (entry.size >= MAX32) throw new Error('An individual ZIP entry must be smaller than 4 GiB.');
+        entry.crc = crc32(chunk, entry.crc);
+      }
+      if (compressor) {
+        await emit(entryHeader(entry, false));
+        const packedStart = offset;
+        await new ReadableStream({
+          async pull(controller) {
+            const { value, done } = await input.next();
+            if (done) { controller.close(); return; }
+            account(value);
+            controller.enqueue(value);
+          },
+          cancel: () => input.return()
+        }).pipeThrough(compressor).pipeTo(new WritableStream(bufferedSink(emit)));
+        entry.packed = offset - packedStart;
+        if (entry.packed >= MAX32) throw new Error('Compressed ZIP entry exceeds the 4 GiB limit.');
+        const descriptor = record(16, 0x08074b50);
+        descriptor.setUint32(4, entry.crc, true);
+        descriptor.setUint32(8, entry.packed, true);
+        descriptor.setUint32(12, entry.size, true);
+        await emit(bytesOf(descriptor));
+      } else {
+        // A stored entry needs its length up front for sequential ZIP readers.
+        // Reuse immutable blobs, and spool generated CSV chunks as blobs on
+        // browsers lacking raw DEFLATE so no complete matrix string is needed.
+        let payload = data;
+        if (typeof data === 'string') payload = encoder.encode(data);
+        if (payload instanceof Uint8Array) account(payload);
+        else {
+          const spool = payload instanceof Blob ? null : [];
+          for await (const chunk of input) {
+            account(chunk);
+            if (spool) spool.push(new Blob([chunk]));
+          }
+          if (spool) payload = new Blob(spool);
+        }
+        entry.packed = entry.size;
+        await emit(entryHeader(entry, false));
+        if (payload instanceof Uint8Array) await emit(payload);
+        else if (write) { for await (const chunk of chunksOf(payload)) await emit(chunk); }
+        else { parts.push(payload); offset += payload.size; }
+      }
+      directory.push(entry);
+    } catch (error) {
+      closed = true;
+      throw error;
+    } finally { busy = false; }
+  }
+  async function close() {
+    if (closed || busy) throw new Error('ZIP writer is closed or busy.');
+    closed = true;
+    const sink = bufferedSink(emit);
+    for (const bytes of zipDirectory(directory, offset)) await sink.write(bytes);
+    await sink.close();
+    directory.length = 0;
+    if (!write) {
+      const zip = new Blob(parts, { type: 'application/zip' });
+      parts.length = 0;
+      return zip;
+    }
+  }
+  return { add, close };
+}
+
+export async function zipFiles(files) {
+  const writer = createZipWriter();
+  for (const file of files) await writer.add(file.name, file.data);
+  return writer.close();
+}
+
+export function* matrixCSVChunks(width, height, value) {
+  let lines = [], length = 0;
   for (let y = 0; y < height; y++) {
     const row = [];
     for (let x = 0; x < width; x++) row.push(String(value(y * width + x)));
-    lines.push(row.join(','));
+    const line = row.join(',') + '\n';
+    lines.push(line);
+    length += line.length;
+    if (length >= CHUNK) {
+      yield lines.join('');
+      lines = []; length = 0;
+    }
   }
-  return lines.join('\n') + '\n';
+  if (length) yield lines.join('');
+}
+
+export function matrixCSV(width, height, value) {
+  return [...matrixCSVChunks(width, height, value)].join('');
 }
 
 const side = (point, a, b) => (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
