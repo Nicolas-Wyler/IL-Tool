@@ -65,7 +65,12 @@
     <section class="grating-section" aria-label="Grating controls">
       <figure aria-label="Grating layout">
         <div class="plot">
-          <div class="placeholder-square" role="img" aria-label="Grating layout with a center cross"><span class="center-cross" aria-hidden="true"></span></div>
+          <div class="placeholder-square" role="group" aria-label="Grating layout and diffracted power">
+            <span class="center-cross" aria-hidden="true"></span>
+            <label class="normalize-control" title="Stretch the visible footprint intensities from black to white">
+              <input type="checkbox" id="normalize-mask" aria-label="Normalize grating footprints">Normalize
+            </label>
+          </div>
         </div>
       </figure>
     </section>
@@ -73,6 +78,7 @@
     <figure aria-label="Field on the observation plane">
       <div class="plot">
         <div class="field-surface"><canvas id="field" width="640" height="640" role="img" aria-label="Complex field heatmap"></canvas>
+        <span class="center-cross" aria-hidden="true"></span>
         <label class="normalize-control" title="Map this frame’s minimum and maximum brightness to 0 and 1">
           <input type="checkbox" id="normalize">Normalize
         </label>

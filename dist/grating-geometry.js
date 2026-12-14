@@ -5,16 +5,26 @@ export function pathLengthUm(gapUm, radiusUm) {
   return gapUm >= 0 && radiusUm >= 0 ? Math.hypot(gapUm, radiusUm) : NaN;
 }
 
+// Lateral distance traveled by the inward first order across the gap.
+function travelUm(wavelengthNm, pitchNm, gapUm) {
+  const ratio = wavelengthNm / pitchNm;
+  return gapUm * (ratio / Math.sqrt((1 - ratio) * (1 + ratio)));
+}
+
+// Keep the mask at its actual position for every spectral sample. Negative
+// radius means this wavelength passed the wafer center before reaching z = g.
+export function footprintRadius(layout, wavelengthNm, gapUm) {
+  return layout.grating.r - travelUm(wavelengthNm, layout.pitchNm, gapUm);
+}
+
 export function gratingSquare({ wavelengthNm, pitchNm, workingDistanceUm, widthUm, azimuthDeg }) {
   if (![wavelengthNm, workingDistanceUm, widthUm, azimuthDeg].every(Number.isFinite)
       || !(Number.isFinite(pitchNm) || pitchNm === Infinity)
       || wavelengthNm <= 0 || pitchNm <= wavelengthNm || workingDistanceUm < 0 || widthUm <= 0) return null;
-  const ratio = wavelengthNm / pitchNm;
-  const r = workingDistanceUm * (ratio / Math.sqrt((1 - ratio) * (1 + ratio)));
-  return squareAt(r, widthUm, azimuthDeg);
+  return squareAt(travelUm(wavelengthNm, pitchNm, workingDistanceUm), widthUm, azimuthDeg);
 }
 
-function squareAt(r, widthUm, azimuthDeg) {
+export function squareAt(r, widthUm, azimuthDeg) {
   const angle = wrapDegrees(azimuthDeg) * Math.PI / 180;
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const center = { x: r * cos, y: r * sin };
@@ -37,5 +47,5 @@ export function rowGeometry(row, wavelengthNm, workingDistanceUm, widthUm, azimu
   if (!Number.isFinite(radius) || radius < 0 || row.radius === '') return null;
   const grating = row.manualRadius ? squareAt(radius, widthUm, azimuthDeg) : nominal;
   const footprint = squareAt(radius - nominal.r, widthUm, azimuthDeg);
-  return grating && footprint ? { grating, footprint } : null;
+  return grating && footprint ? { grating, footprint, pitchNm } : null;
 }

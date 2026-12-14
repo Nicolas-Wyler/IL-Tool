@@ -37,6 +37,8 @@ At normal incidence each grating defines its own TM and TE directions. TE is par
 
 The solver keeps the complex phases of the incident projections. It multiplies each by the square root of its efficiency, following the original relative field convention. The row's initial phase adds equally to both projections. The model assumes no conversion between TE and TM and no extra phase shift between them. At each wavelength the outgoing TE direction stays along the grooves and the TM direction tilts so that the electric field is perpendicular to the propagation direction. The solver adds the fields in common x, y and z coordinates. TE from one grating can interfere with TM from another when their electric fields overlap.
 
+For example, a vertically polarized wave traveling along +z has no z component of its electric field. If the grating sends it toward +y at angle θ, the outgoing direction is `(0, sin θ, cos θ)`. Its TM field points along `(0, cos θ, −sin θ)`, perpendicular to that direction. For diffraction toward −y the z component reverses. If the beam diffracts toward ±x, vertical polarization is TE and stays along y.
+
 | View | Component selector | Display |
 | --- | --- | --- |
 | Complex field | x, y, z | Phase and squared magnitude of one component |
@@ -49,6 +51,16 @@ The complex field and phase views return to the last selected axis. The vector h
 **Contrast** above the table is the Michelson contrast `(max − min) / (max + min)` of the raw exposure intensity over the visible field. Hover over the number for the extrema. A dark field shows a dash. Panning or zooming can change the sampled extrema. Playback, component selection and brightness normalization leave the contrast unchanged. The export records the same statistic on the exported grid, which may differ slightly at a different resolution.
 
 **Normalize** appears inside the field plot with the Home button. It linearly maps each frame’s dimmest and brightest pixels to 0 and 1 for the complex field, real part squared and exposure views. A constant positive image uses full brightness and a dark image remains black. Phase is unchanged. The checkbox also affects PNG exports. Leave it off to compare brightness across time or components. Turn it on to see weak components such as z.
+
+### Grating layout and beam overlap
+
+Both plots mark the physical origin with a small cross that follows panning and zooming. The left plot shows the fixed mask gratings in color and their projected illumination on the wafer in grayscale. For each wavelength λ, a square of the grating's width and orientation lands at signed distance `r − g tan(asin(λ/p))` along the grating's outward radial axis. The actual grating distance r, pitch p and gap g stay fixed across the spectrum. A negative distance means the beam passed the center.
+
+Where a square covers a pixel, it contributes `weight × (η_TM |E_TM|² + η_TE |E_TE|²)` for a unit incident field projected onto that grating's axes. TM and TE share the same footprint. The plot adds these contributions over all wavelengths and gratings. A broader spectrum, larger gap or larger wavelength-to-pitch ratio increases the blur along the diffraction direction. Zero spread or a single sample gives a sharp square.
+
+With **Normalize** off on the left, white corresponds to all gratings overlapping with unit efficiency. A dark grating still counts toward this reference. The left checkbox stretches the visible minimum and maximum independently of the right plot. A uniformly lit view becomes white and a dark one stays black. This geometric map omits interference fringes and diffraction at the square edges. The right plot and its contrast calculation continue to assume full overlap.
+
+Every dataset includes `mask-intensity.csv`, the raw sum before display scaling, sampled at pixel centers from top to bottom and left to right over `maskBoundsUm` in `metadata.json`. The grating outlines in `mask.svg` remain vector graphics. For a spread of projected positions, the SVG embeds the footprint map at the export resolution. `mask-polygons.csv` lists the visible grating polygons and, for sharp footprints, the overlap regions. Crosses appear in the drawings and PNGs only.
 
 ### Wavelength spread
 
@@ -64,9 +76,9 @@ All four field views use the same spectrum. The spectral power follows the centr
 - **Complex field**, **Phase** and **[Re(Ẽ)]²** show one instant of the same field. The solver multiplies each wavelength's field by `√weight × exp(iφ − iωt)` and sums over wavelengths. Hue gives the instantaneous phase. Phase is undefined at zero field, shown in black. Twice the long-time average of **[Re(Ẽ)]² → Combined** gives the total exposure intensity in this convention.
 - **Settings → Spectral phase seed** chooses a reproducible set of starting phases. Each wavelength gets one random phase shared across the gratings. The power spectrum alone leaves these phases unknown, so the animation shows one possible waveform. Changing the sample count also changes that waveform. Use the exposure view for convergence checks.
 
-The vector model assumes full beam overlap, spatial coherence across gratings at each wavelength, fixed efficiencies and propagating orders throughout the band. It keeps the transverse wavevector fixed for each grating. At the wafer origin the row phase is `φ₀ + g[kz(λ) − kz(λ₀)]`. The solver evaluates the propagation factors once per pitch and projects each grating at each wavelength. The mask footprint still shows the central wavelength.
+The vector model assumes full beam overlap, spatial coherence across gratings at each wavelength, fixed efficiencies and propagating orders throughout the band. It keeps the transverse wavevector fixed for each grating. At the wafer origin the row phase is `φ₀ + g[kz(λ) − kz(λ₀)]`. The solver evaluates the propagation factors once per pitch and projects each grating at each wavelength.
 
-With Normalize off, the reference intensity is the square of the sum of the individual field amplitudes, with a minimum reference of one. The exposure and single-wavelength views use a linear scale. Instantaneous broadband peaks can exceed the reference, so the complex and real-squared views use `x / (x + 0.5)`, where x is the displayed quantity divided by that reference.
+With Normalize off on the right, the reference intensity is the square of the sum of the individual field amplitudes, with a minimum reference of one. The exposure and single-wavelength views use a linear scale. Instantaneous broadband peaks can exceed the reference, so the complex and real-squared views use `x / (x + 0.5)`, where x is the displayed quantity divided by that reference.
 
 When spread is positive, `spectrum.csv` records each wavelength, power weight and starting phase in radians. `polarization.csv` lists each grating’s TM and TE efficiencies and relative power contributions before interference. The intensity files contain the spectral mean. The complex and phase files use the last selected axis. The real-squared files respect the Combined selection. All other field files use one common snapshot. CSV values are raw. The project saves the phase seed and time. Pause before exporting to reopen at the exact frame, since an exported running project resumes playback on load. `metadata.json` includes the phase convention, brightness mapping, spectral parameters, coherence length estimate and geometric path lengths.
 

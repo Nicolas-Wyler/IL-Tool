@@ -30,6 +30,7 @@ export function projectFingerprint(settings) {
   if (values.wavelengthSamples === DEFAULT_SAMPLES) delete values.wavelengthSamples;
   if (values.sweepPositions === DEFAULT_POSITIONS) delete values.sweepPositions;
   if (values.normalizeBrightness === false) delete values.normalizeBrightness;
+  if (values.normalizeMask === false) delete values.normalizeMask;
   if (values.combineReal === false) delete values.combineReal;
   if (values.fieldComponent === 'y') delete values.fieldComponent;
   // Preserve the saved state indicator when migrating a fixed preset.
@@ -64,6 +65,7 @@ export function parseSettings(text) {
       || s.spreadPercent !== undefined && !numericText(s.spreadPercent)
       || s.sweepPositions !== undefined && !validPositions(s.sweepPositions)
       || s.normalizeBrightness !== undefined && typeof s.normalizeBrightness !== 'boolean'
+      || s.normalizeMask !== undefined && typeof s.normalizeMask !== 'boolean'
       || s.combineReal !== undefined && typeof s.combineReal !== 'boolean'
       || s.fieldComponent !== undefined && !['x', 'y', 'z'].includes(s.fieldComponent)
       || s.incidentPolarization !== undefined && !validIncident(s.incidentPolarization)

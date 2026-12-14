@@ -4,6 +4,7 @@ import { interferenceWidth, maskBounds, maskWidth, maskViewCenter } from './fram
 import { resolveProject, rowNames } from './parameter-inputs.js';
 import { incidentJones, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
 import { waveFromRow, gratingAzimuth } from './linked-rows.js';
+import { fillCenterSquares, footprintSquare, maskBrightness } from './center-squares.js';
 import { pathLengthUm, rowGeometry } from './grating-geometry.js';
 import { scaleLength, scaleLabel } from './viewport.js';
 import { projectFilename, serializeSettings } from './settings.js';
@@ -43,36 +44,51 @@ function legendSVG(mode, displaySize, spectral, component, normalize) {
   return result;
 }
 
-function maskExport(snapshot, bounds, displaySize, resolution, waves) {
+function originSVG(bounds, displaySize) {
+  const x = (.5 - bounds.x / bounds.width) * SIZE, y = (.5 + bounds.y / bounds.width) * SIZE;
+  const s = SIZE / displaySize;
+  return `<path d="M${x - 4.5 * s},${y}h${9 * s}M${x},${y - 4.5 * s}v${9 * s}" stroke="#e6e8ed" stroke-width="${s}"/>`;
+}
+
+function maskExport(snapshot, bounds, buffers, waves, samples) {
+  const { resolution, canvas, context, pixels, maskSize: displaySize, averaged } = buffers;
   const width = Number(snapshot.gratingWidth), lambda = Number(snapshot.wavelength), distance = Number(snapshot.workingDistance);
   const toPixel = polygon => polygon.map(p => ({ x: ((p.x - bounds.x) / bounds.width + .5) * SIZE, y: (.5 - (p.y - bounds.y) / bounds.width) * SIZE }));
   const boundary = [{ x: bounds.x - bounds.width / 2, y: bounds.y - bounds.width / 2 }, { x: bounds.x + bounds.width / 2, y: bounds.y - bounds.width / 2 },
     { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.width / 2 }, { x: bounds.x - bounds.width / 2, y: bounds.y + bounds.width / 2 }];
-  const centered = [], gratings = [], rows = ['type,source_row,vertex,x_um,y_um,normalized_intensity,color'];
+  const squares = [], centered = [], gratings = [], rows = ['type,source_row,vertex,x_um,y_um,normalized_intensity,color'];
   snapshot.rows.forEach((row, index) => {
     const azimuth = gratingAzimuth(row), efficiency = waves[index].efficiency;
     const layout = rowGeometry(row, lambda, distance, width, azimuth);
     if (!layout) return;
+    squares.push(footprintSquare(layout, width, azimuth, efficiency, distance, samples));
     if (efficiency > 0) centered.push({ polygon: layout.footprint.corners, weight: efficiency });
     gratings.push({ polygon: layout.grating.corners, color: row.color, row: index + 1 });
   });
-  const maximum = centered.reduce((sum, square) => sum + square.weight, 0);
+  const { range } = fillCenterSquares(pixels.data, resolution, resolution, bounds, squares, snapshot.normalizeMask, averaged);
+  const smeared = squares.some(square => square.profile);
   let contents = '<rect width="640" height="640" fill="black"/><defs><clipPath id="viewport"><rect width="640" height="640"/></clipPath></defs><g clip-path="url(#viewport)">';
-  for (const region of additiveRegions(centered)) {
-    const clipped = intersectPolygon(region.polygon, boundary);
-    if (!clipped.length) continue;
-    const brightness = region.weight / maximum;
-    contents += `<polygon points="${pointText(toPixel(clipped))}" fill="rgb(${brightness * 100}%,${brightness * 100}%,${brightness * 100}%)"/>`;
-    clipped.forEach((p, i) => rows.push(`center,,${i},${p.x},${p.y},${brightness},`));
+  if (smeared) {
+    // Keep mask outlines vector. A spectral layer can have thousands of
+    // overlapping polygons per grating, so embed the actual sampled map.
+    context.putImageData(pixels, 0, 0);
+    contents += `<image href="${canvas.toDataURL('image/png')}" width="640" height="640"/>`;
+  } else {
+    for (const region of additiveRegions(centered)) {
+      const clipped = intersectPolygon(region.polygon, boundary);
+      if (!clipped.length) continue;
+      const brightness = maskBrightness(region.weight, range);
+      contents += `<polygon points="${pointText(toPixel(clipped))}" fill="rgb(${brightness * 100}%,${brightness * 100}%,${brightness * 100}%)"/>`;
+      clipped.forEach((p, i) => rows.push(`center,,${i},${p.x},${p.y},${brightness},`));
+    }
   }
   const s = SIZE / displaySize;
   for (const grating of gratings) {
     contents += `<polygon points="${pointText(toPixel(grating.polygon))}" fill="${grating.color}" fill-opacity=".2" stroke="${grating.color}" stroke-width="${1.5 * s}"/>`;
     intersectPolygon(grating.polygon, boundary).forEach((p, i) => rows.push(`grating,${grating.row},${i},${p.x},${p.y},,${grating.color}`));
   }
-  const origin = toPixel([{ x: 0, y: 0 }])[0];
-  contents += `<path d="M${origin.x - 4.5 * s},${origin.y}h${9 * s}M${origin.x},${origin.y - 4.5 * s}v${9 * s}" stroke="#e6e8ed" stroke-width="${s}"/></g>`;
-  return { drawing: svg(contents + scaleSVG(bounds, 'µm', displaySize), resolution), data: rows.join('\n') + '\n' };
+  contents += originSVG(bounds, displaySize) + '</g>';
+  return { drawing: svg(contents + scaleSVG(bounds, 'µm', displaySize), resolution), data: rows.join('\n') + '\n', range, smeared };
 }
 
 async function pngWithOverlays(canvas, overlays, resolution) {
@@ -95,8 +111,8 @@ function makeFrame(snapshot, evaluated, field, mask) {
   if (!field) {
     const { zoom, x, y } = snapshot.fieldViewport;
     field = { x, y, width: interferenceWidth(waves, lambda) / zoom };
-    const rows = evaluated.rows.map(row => ({ ...row, gratingAzimuth: gratingAzimuth(row) }));
-    const extent = maskBounds(rows, lambda, gap, Number(evaluated.gratingWidth));
+    const rows = evaluated.rows.map((row, i) => ({ ...row, gratingAzimuth: gratingAzimuth(row), efficiency: waves[i].efficiency }));
+    const extent = maskBounds(rows, lambda, gap, Number(evaluated.gratingWidth), spectrum.samples);
     const layout = snapshot.layoutViewport;
     mask = { x: layout.x, y: layout.y, width: maskWidth(extent) / layout.zoom };
     Object.assign(mask, maskViewCenter(extent, mask));
@@ -117,17 +133,20 @@ function createBuffers(resolution, combineReal) {
 // Flush each dataset before reusing the buffers for the next slider position.
 async function writeFrame(writer, folder, frame, buffers, signal) {
   const { snapshot, evaluated, field, mask, waves, spectrum } = frame;
-  const { resolution, real, imaginary, averaged, realTotal, canvas, context, pixels, maskSize, fieldSize } = buffers;
+  const { resolution, real, imaginary, averaged, realTotal, canvas, context, pixels, fieldSize } = buffers;
   const ceiling = Math.max(1, waves.reduce((sum, wave) => sum + wave.amplitude, 0) ** 2);
   const gap = Number(evaluated.workingDistance);
   const spectral = spectrum.samples.length > 1;
   const phases = sourcePhases(spectrum.samples, snapshot.phaseSeed);
   const component = snapshot.fieldComponent;
   const normalize = snapshot.normalizeBrightness;
+  // Flush the raw layout before reusing its grid for the right-hand exposure.
+  const left = maskExport(evaluated, mask, buffers, waves, spectrum.samples);
+  await writer.add(folder + 'mask-intensity.csv', matrixCSVChunks(resolution, resolution, i => averaged[i]));
+  signal.throwIfAborted();
   fillExposure(averaged, imaginary, resolution, resolution, field, waves, gap, spectrum, real);
   if (realTotal) fillRealSquared(realTotal, real, imaginary, resolution, resolution, field, waves, gap, spectrum.samples, phases, snapshot.timeSeconds);
   fillSnapshot(real, imaginary, resolution, resolution, field, waves, gap, spectrum.samples, phases, snapshot.timeSeconds, component);
-  const left = maskExport(evaluated, mask, maskSize, resolution, waves);
   const exposure = exposureStats(averaged);
   const files = [{ name: 'mask.svg', data: left.drawing }, { name: 'mask-polygons.csv', data: left.data },
     { name: projectFilename(snapshot.projectName), data: serializeSettings(snapshot) }];
@@ -142,7 +161,9 @@ async function writeFrame(writer, folder, frame, buffers, signal) {
     const combined = mode === 'realSquared' && snapshot.combineReal;
     colorField(real, imaginary, mode, ceiling, pixels.data, averaged, spectral, { realTotal, normalize });
     context.putImageData(pixels, 0, 0);
-    files.push({ name: `${name}.png`, data: await pngWithOverlays(canvas, legendSVG(mode, fieldSize, spectral, combined ? 'combined' : component, normalize) + scaleSVG(field, 'nm', fieldSize), resolution) });
+    const overlays = originSVG(field, fieldSize) + legendSVG(mode, fieldSize, spectral, combined ? 'combined' : component, normalize)
+      + scaleSVG(field, 'nm', fieldSize);
+    files.push({ name: `${name}.png`, data: await pngWithOverlays(canvas, overlays, resolution) });
   }
   const values = {
     'complex-real': i => real[i], 'complex-imaginary': i => imaginary[i],
@@ -158,6 +179,12 @@ async function writeFrame(writer, folder, frame, buffers, signal) {
     evaluated: { polarizationAngleDeg, ellipticity, wavelengthNm: Number(evaluated.wavelength), gapUm: gap, gratingWidthUm: Number(evaluated.gratingWidth),
       spreadPercent: Number(evaluated.spreadPercent), rows: evaluated.rows.map(row => Object.fromEntries(
         rowNames.map(key => [key, row[key] === '' ? null : Number(row[key])]))) },
+    mask: {
+      source: 'mask-intensity.csv', bounds: 'maskBoundsUm', displayRange: left.range,
+      quantity: 'sum of wavelength-weighted TM and TE diffracted powers per unit incident intensity on each grating, without interference',
+      brightness: snapshot.normalizeMask ? 'visible min to max, uniform nonzero white' : 'divided by the number of gratings including dark orders',
+      drawing: left.smeared ? 'raster footprints with vector grating polygons' : 'vector footprints and gratings'
+    },
     exposure: { ...exposure, source: 'raw intensity.csv', contrastDefinition: '(max − min) / (max + min)' },
     polarization: {
       incident: snapshot.incidentPolarization, component, axes: 'x right, y up, z from mask to wafer',
@@ -180,7 +207,7 @@ async function writeFrame(writer, folder, frame, buffers, signal) {
       otherViews: spectral ? 'instantaneous complex field, phase and real part squared at settings.timeSeconds' : 'central wavelength',
       sourcePhases: spectral ? 'one seeded phase per wavelength shared by all gratings, sqrt(weight) amplitudes, exp(-iωt)' : 'zero',
       rowPhase: 'φ₀ + g[kz(λ) − kz(λ₀)] at wafer origin with fixed transverse wavevector',
-      maskFootprints: 'central wavelength'
+      maskFootprints: spectral ? 'fixed gratings, weighted square footprints at each wavelength' : 'central wavelength'
     },
     matrixShape: [resolution, resolution], samples: 'pixel centers; columns increase x; rows decrease y',
     units: { real: 'a.u.', imaginary: 'a.u.', intensity: 'a.u.', phase: 'radians', realSquared: 'a.u.' },
@@ -278,7 +305,7 @@ export function setupExport({ capture, fieldBounds, maskBounds: getMaskBounds, v
       const count = snapshot.varValue !== undefined && snapshot.sweepPositions > 1 ? snapshot.sweepPositions : 0;
       const name = projectFilename(snapshot.projectName).replace(/\.iltool$/, '.zip');
       // Send potentially very large sweeps directly to a file when supported.
-      if (count && (count + 1) * resolution ** 2 * 170 > 512 * 1024 ** 2 && window.top === window && window.showSaveFilePicker) {
+      if (count && (count + 1) * resolution ** 2 * 190 > 512 * 1024 ** 2 && window.top === window && window.showSaveFilePicker) {
         const handle = await window.showSaveFilePicker({ suggestedName: name,
           types: [{ description: 'ZIP archive', accept: { 'application/zip': ['.zip'] } }] });
         output = await handle.createWritable();

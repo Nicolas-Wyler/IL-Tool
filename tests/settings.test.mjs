@@ -85,7 +85,9 @@ for (const [mode, polarizationAngle, ellipticity] of [
   assert.equal(projectFingerprint({ ...saved, ...migrated }), projectFingerprint(saved));
 }
 const polarization = { incidentPolarization: 'custom', polarizationAngle: '90*var', ellipticity: '2*var-1' };
-const custom = { ...vector, ...polarization };
+assert.equal(projectFingerprint(vector), projectFingerprint({ ...vector, normalizeMask: false }));
+assert.notEqual(projectFingerprint(vector), projectFingerprint({ ...vector, normalizeMask: true }));
+const custom = { ...vector, ...polarization, normalizeMask: true };
 assert.deepEqual(parseSettings(serializeSettings(custom)), custom);
 assert.deepEqual(polarizationSettings(custom), polarization);
 for (const key of ['polarizationAngle', 'ellipticity']) {
@@ -94,7 +96,7 @@ for (const key of ['polarizationAngle', 'ellipticity']) {
     assert.throws(() => serializeSettings({ ...custom, [key]: bad }), /Invalid IL Tool/);
   }
 }
-for (const bad of [{ fieldComponent: 'combined' }, { incidentPolarization: 'unknown' }, { incidentPolarization: ['vertical'] }, { combineReal: 1 }, { normalizeBrightness: 'yes' },
+for (const bad of [{ fieldComponent: 'combined' }, { incidentPolarization: 'unknown' }, { incidentPolarization: ['vertical'] }, { combineReal: 1 }, { normalizeBrightness: 'yes' }, { normalizeMask: 1 },
   { rows: vector.rows.map(r => ({ ...r, efficiencyTE: 'bad' })) }]) {
   assert.throws(() => serializeSettings({ ...vector, ...bad }));
 }
