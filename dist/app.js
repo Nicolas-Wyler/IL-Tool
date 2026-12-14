@@ -15,7 +15,7 @@ import { pathLengthUm } from './grating-geometry.js';
 import { setupGratings } from './gratings.js';
 import { setupUpdates } from './updates.js';
 import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhases, fillRealSquared } from './spectrum.js';
-import { LIGHT_SPEED, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
+import { LIGHT_SPEED, validIncident, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
 
 import { reconcileRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
 
@@ -496,7 +496,7 @@ const state = {
     saved = normalizeLinkedState(saved);
     if (!saved) return;
     stop();
-    incident.value = saved.incidentPolarization === 'horizontal' ? 'horizontal' : 'vertical';
+    incident.value = validIncident(saved.incidentPolarization) ? saved.incidentPolarization : 'vertical';
     combineReal = saved.combineReal === true;
     normalize.checked = saved.normalizeBrightness === true;
     fieldComponent = ['x', 'y', 'z'].includes(saved.fieldComponent) ? saved.fieldComponent : incident.value === 'vertical' ? 'y' : 'x';

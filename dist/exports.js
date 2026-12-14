@@ -2,7 +2,7 @@ import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhase
 import { createSweepResolver, positionProject } from './sweep-parameters.js';
 import { interferenceWidth, maskBounds, maskWidth, maskViewCenter } from './framing.js';
 import { resolveProject, rowNames } from './parameter-inputs.js';
-import { colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
+import { incidentFields, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
 import { waveFromRow, gratingAzimuth } from './linked-rows.js';
 import { pathLengthUm, rowGeometry } from './grating-geometry.js';
 import { scaleLength, scaleLabel } from './viewport.js';
@@ -132,7 +132,7 @@ async function writeFrame(writer, folder, frame, buffers, signal) {
     { name: projectFilename(snapshot.projectName), data: serializeSettings(snapshot) }];
   files.push({ name: 'polarization.csv', data: 'row,azimuth_deg,eta_TM,eta_TE,TM_power,TE_power,total_power\n'
     + waves.map((w, i) => [i + 1, w.azimuth, evaluated.rows[i].efficiency, evaluated.rows[i].efficiencyTE,
-      w.polarization.tm ** 2, w.polarization.te ** 2, w.efficiency].join(',')).join('\n') + '\n' });
+      w.polarization.tmPower, w.polarization.tePower, w.efficiency].join(',')).join('\n') + '\n' });
   if (spectrum.fwhm > 0) files.push({ name: 'spectrum.csv', data: 'wavelength_nm,weight,source_phase_rad\n'
     + spectrum.samples.map((s, j) => `${s.wavelength},${s.weight},${phases[j]}`).join('\n') + '\n' });
   const modes = [['complex','complex-field'], ['intensity','intensity'], ['phase','phase'], ['realSquared','real-squared']];
@@ -160,7 +160,9 @@ async function writeFrame(writer, folder, frame, buffers, signal) {
     polarization: {
       incident: snapshot.incidentPolarization, component, axes: 'x right, y up, z from mask to wafer',
       efficiency: 'efficiency = TM, efficiencyTE = TE, fractions of the corresponding input power, fixed across the band',
-      phase: 'same row phase for both, no additional retardance or polarization conversion',
+      incidentJones: incidentFields[snapshot.incidentPolarization],
+      convention: 'each coordinate is [real, imaginary] with exp(−iωt), unit input power',
+      phase: 'common row phase added to the incident projections, no extra retardance or polarization conversion',
       intensity: 'sum of |Ex|² + |Ey|² + |Ez|² weighted over wavelengths',
       fieldFiles: 'complex and phase use the selected component. The other axes have suffixed real and imaginary CSVs.',
       realSquared: snapshot.combineReal ? 'sum of squared real components x, y, z' : component

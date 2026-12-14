@@ -49,21 +49,35 @@ export function spectrumFor(waves, wavelength, spreadPercent, count, gapUm) {
   const slope = high > low ? (1 / cosine(high, upper) - 1 / cosine(low, upper)) / upper ** 2 : 0;
   const minSamples = Math.ceil(4 * radius * gapUm * 1000 * slope);
   // Even at equal pitch or zero gap the TM direction varies with λ.
-  const changingDirection = waves.some(w => w.polarization?.tm && w.theta !== 0);
+  const changingDirection = waves.some(w => (w.polarization?.tm || w.polarization?.tmImag) && w.theta !== 0);
   const needsAverage = count > 1 && radius > 0 && (changingDirection || high > low && gapUm > 0);
   return { fwhm, minSamples, needsAverage, samples: wavelengthSamples(wavelength, fwhm, count) };
 }
 
+const zeroVector = [0, 0, 0];
+const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+
 // +z points from mask to wafer. At each wavelength enforce E · k = 0:
 // TE stays along the grooves, TM tilts in the diffraction plane. Signed
 // projections preserve relative phases for waves traveling in opposite orders.
-export function fieldVector(wave, lambda) {
+export function fieldVector(wave, lambda, imaginary = false) {
   const p = wave.polarization;
+  if (imaginary && !p?.tmImag && !p?.teImag) return zeroVector;
   if (!p) return [wave.amplitude, 0, 0];
-  const { ux, uy, signedFrequency, te, tm } = p;
+  const { ux, uy, signedFrequency } = p;
+  const te = imaginary ? p.teImag : p.te, tm = imaginary ? p.tmImag : p.tm;
   const longitudinal = tm * signedFrequency * lambda;
   const transverse = tm * cosine(signedFrequency, lambda);
   return [transverse * ux - te * uy, transverse * uy + te * ux, -longitudinal];
+}
+
+// Fold the selected complex component into the scalar plane wave.
+function projectWave(wave, axis) {
+  const re = fieldVector(wave, wave.wavelength)[axis];
+  const im = fieldVector(wave, wave.wavelength, true)[axis];
+  if (!im) return { ...wave, amplitude: re };
+  return { ...wave, amplitude: Math.hypot(re, im),
+    phase: wrapDegrees(wave.phase) + Math.atan2(im, re) * 180 / Math.PI };
 }
 
 // Fixed gratings give k_parallel = ±2π/p at every wavelength. Rationalize
@@ -77,9 +91,13 @@ function pairAverage(a, b, gapNm, samples) {
     const phase = gapNm * (difference(wavelength) - center);
     // The TE and TM axes of different gratings need not be orthogonal.
     const u = fieldVector(a, wavelength), v = fieldVector(b, wavelength);
-    const overlap = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    re += weight * overlap * Math.cos(phase);
-    im += weight * overlap * Math.sin(phase);
+    const ui = fieldVector(a, wavelength, true), vi = fieldVector(b, wavelength, true);
+    // Cross term E_a · conj(E_b), including the incident phase difference.
+    const overlapRe = dot(u, v) + dot(ui, vi);
+    const overlapIm = dot(ui, v) - dot(u, vi);
+    const c = Math.cos(phase), s = Math.sin(phase);
+    re += weight * (overlapRe * c - overlapIm * s);
+    im += weight * (overlapRe * s + overlapIm * c);
   }
   return { re, im };
 }
@@ -125,7 +143,7 @@ export function sourcePhases(samples, seed) {
 export function fillSnapshot(real, imaginary, width, height, bounds, waves, gapUm, samples, phases, timeSeconds, component = 'x') {
   const axis = { x: 0, y: 1, z: 2 }[component];
   if (samples.length === 1) {
-    const projected = waves.map(w => ({ ...w, amplitude: fieldVector(w, w.wavelength)[axis] }));
+    const projected = waves.map(w => projectWave(w, axis));
     fillSuperposition(real, imaginary, width, height, bounds.width, timeSeconds, projected, bounds.x, bounds.y);
     return;
   }
@@ -148,9 +166,11 @@ export function fillSnapshot(real, imaginary, width, height, bounds, waves, gapU
     const bins = coefficients.get(f);
     let re = 0, im = 0;
     for (let j = 0; j < samples.length; j++) {
-      const value = fieldVector(wave, samples[j].wavelength)[axis];
-      re += value * bins[2 * j];
-      im += value * bins[2 * j + 1];
+      const ar = fieldVector(wave, samples[j].wavelength)[axis];
+      const ai = fieldVector(wave, samples[j].wavelength, true)[axis];
+      const br = bins[2 * j], bi = bins[2 * j + 1];
+      re += ar * br - ai * bi;
+      im += ar * bi + ai * br;
     }
     return { ...wave, amplitude: Math.hypot(re, im), phase: wrapDegrees(wave.phase) + Math.atan2(im, re) * 180 / Math.PI };
   });
@@ -177,7 +197,7 @@ export function fillExposure(output, scratch, width, height, bounds, waves, gapU
   real ??= new Float64Array(output.length);
   output.fill(0);
   for (let axis = 0; axis < 3; axis++) {
-    const projected = waves.map(w => ({ ...w, amplitude: fieldVector(w, w.wavelength)[axis] }));
+    const projected = waves.map(w => projectWave(w, axis));
     fillSuperposition(real, scratch, width, height, bounds.width, 0, projected, bounds.x, bounds.y);
     for (let i = 0; i < output.length; i++) output[i] += real[i] ** 2 + scratch[i] ** 2;
   }

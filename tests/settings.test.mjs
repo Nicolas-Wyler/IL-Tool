@@ -74,7 +74,11 @@ assert.deepEqual(parseSettings(serializeSettings(vector)), vector);
 assert.equal(projectFingerprint(broadband), projectFingerprint({ ...broadband, incidentPolarization: 'vertical',
   fieldComponent: 'y', combineReal: false, rows: broadband.rows.map(r => ({ ...r, efficiencyTE: r.efficiency })) }));
 assert.notEqual(projectFingerprint(vector), projectFingerprint({ ...vector, incidentPolarization: 'vertical' }));
-for (const bad of [{ fieldComponent: 'combined' }, { incidentPolarization: 'circular' }, { combineReal: 1 }, { normalizeBrightness: 'yes' },
+for (const incidentPolarization of ['vertical', 'horizontal', 'diagonal', 'diagonal-minus', 'circular']) {
+  const saved = { ...vector, incidentPolarization };
+  assert.deepEqual(parseSettings(serializeSettings(saved)), saved);
+}
+for (const bad of [{ fieldComponent: 'combined' }, { incidentPolarization: 'unknown' }, { incidentPolarization: ['vertical'] }, { combineReal: 1 }, { normalizeBrightness: 'yes' },
   { rows: vector.rows.map(r => ({ ...r, efficiencyTE: 'bad' })) }]) {
   assert.throws(() => serializeSettings({ ...vector, ...bad }));
 }

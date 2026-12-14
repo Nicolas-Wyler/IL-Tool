@@ -101,6 +101,9 @@
     <label for="incident-polarization">Incident polarization<select id="incident-polarization">
       <option value="vertical">Vertical (y)</option>
       <option value="horizontal">Horizontal (x)</option>
+      <option value="diagonal">Diagonal (+45°)</option>
+      <option value="diagonal-minus">Diagonal (−45°)</option>
+      <option value="circular" title="Equal x and y amplitudes, with a +90° phase on y for exp(−iωt)">Circular</option>
     </select></label>
     <label for="wavelength-samples" title="Samples across the central sinc² lobe. One uses the central wavelength.">Wavelength samples<input id="wavelength-samples" type="number" inputmode="numeric" value="257" min="1" max="10001" step="1" required></label>
     <label for="phase-seed" title="Sets the random starting phases shared by the three animated views.">Spectral phase seed<input id="phase-seed" type="number" inputmode="numeric" value="35" min="0" max="4294967295" step="1" required></label>
