@@ -13,9 +13,9 @@ export function rowPasteAssignments(targets, sourceCount) {
 }
 
 // Selection mode acts on rows; cell selection acts on a rectangular range.
-export function setupTable(table, { addRow, removeRows, duplicateRows, insertRows }) {
+export function setupTable(table, { addRow, removeRows, duplicateRows, insertRows, rowValues }) {
   const body = table.tBodies[0];
-  let anchor = null, end = null, editing = null, original = '', rowInsertion = null, rowClipboard = null;
+  let anchor = null, end = null, editing = null, original = null, rowInsertion = null, rowClipboard = null;
   let selecting = false, rowAnchor = null;
   const checkedRows = () => [...body.rows].filter(row => row.dataset.selected === 'true');
   const selectButton = document.querySelector('#select-rows');
@@ -87,13 +87,23 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     paint();
     rows()[point.row]?.[point.col]?.closest('td').focus();
   }
+  // Keep the columns supplied by a paste or fill, even when a pasted number
+  // equals the old value and another column changes its calculated default.
+  const edits = new Map();
+  function writeCell(input, value) {
+    setNumber(input, value);
+    const row = input.closest('tr');
+    if (!edits.has(row)) edits.set(row, new Set());
+    edits.get(row).add(input.name);
+  }
   function notify(commit = true) {
-    body.dispatchEvent(new Event('input', { bubbles: true }));
+    body.dispatchEvent(new CustomEvent('input', { bubbles: true, detail: { edits } }));
+    edits.clear();
     if (commit) body.dispatchEvent(new Event('tablecommit', { bubbles: true }));
   }
   function stopEditing(commit = true) {
     if (!editing) return;
-    const input = editing, changed = numberText(input) !== original;
+    const input = editing, changed = numberText(input) !== original[input.name];
     input.readOnly = true;
     editing = null;
     setNumber(input, numberText(input));
@@ -103,11 +113,11 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     select(point);
     if (!writable(rows()[point.row][point.col])) return;
     editing = rows()[point.row][point.col];
-    original = numberText(editing);
+    original = rowValues(editing.closest('tr'));
     editing.readOnly = false;
     editing.focus();
     if (value === undefined) editing.select();
-    else { setNumber(editing, value); notify(false); }
+    else { setNumber(editing, value); editing.dispatchEvent(new Event('input', { bubbles: true })); }
   }
   function move(dr, dc, extend = false) {
     const grid = rows();
@@ -161,7 +171,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     if (selecting || !input.matches('input[type="number"]') || !writable(input) || input === editing) return;
     const point = locate(input);
     if (!point) return;
-    stopEditing(); anchor = end = point; editing = input; original = numberText(input); paint();
+    stopEditing(); anchor = end = point; editing = input; original = rowValues(input.closest('tr')); paint();
   });
   table.addEventListener('focusout', event => {
     if (event.target === editing) stopEditing();
@@ -187,12 +197,17 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
         event.preventDefault(); tabMove(event.key === 'ArrowUp');
       } else if (event.key === 'Escape') {
         event.preventDefault();
-        const input = editing, value = original;
-        setNumber(input, value);
+        const input = editing, saved = original;
+        setNumber(input, saved[input.name]);
         stopEditing(false);
         select(end);
         // Chromium finalizes a number field's native editing buffer on Escape.
-        requestAnimationFrame(() => { setNumber(input, value); notify(false); });
+        requestAnimationFrame(() => {
+          for (const cell of input.closest('tr').querySelectorAll('input[type="number"]')) {
+            if (writable(cell)) writeCell(cell, saved[cell.name]);
+          }
+          notify(false);
+        });
       } else if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault();
         if (event.key === 'Tab') { tabMove(event.shiftKey); return; }
@@ -214,7 +229,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
       if (source >= 0) {
         for (let row = source + 1; row <= range.bottom; row++) {
           for (let col = range.left; col <= range.right; col++) {
-            if (writable(grid[row][col])) setNumber(grid[row][col], numberText(grid[source][col]));
+            if (writable(grid[row][col])) writeCell(grid[row][col], numberText(grid[source][col]));
           }
         }
         notify();
@@ -238,10 +253,6 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
   });
   const rowContext = event => table.contains(event.target)
     || !event.target.closest?.('input, textarea, select, [contenteditable=true]');
-  const rowValues = row => ({
-    ...Object.fromEntries([...row.querySelectorAll('input[type="number"]')].map(input => [input.name, numberText(input)])),
-    angleSign: Number(row.dataset.angleSign) || 1
-  });
   const names = () => rows()[0]?.map(input => input.name) ?? ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'];
   function removeSelected() {
     const selected = checkedRows();
@@ -308,7 +319,10 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     if (values.some(row => row.some(value => value.trim() !== '' && !Number.isFinite(Number(value))))) return;
     event.preventDefault(); event.stopPropagation(); stopEditing();
     const columns = names();
-    const incoming = copied ?? values.map(values => Object.fromEntries(columns.map((name, i) => [name, values[i]?.trim() ?? ''])));
+    const incoming = copied ?? values.map(values => ({
+      ...Object.fromEntries(columns.map((name, i) => [name, values[i]?.trim() ?? ''])),
+      manualPhase: true, manualRadius: true
+    }));
     if (copied && selecting) {
       rowClipboard = { text, values: copied };
       insertRows(copied, body.rows.length); rowInsertion = null;
@@ -321,7 +335,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
         const row = body.rows[target], data = incoming[source];
         const single = !copied && values.length === 1 && values[0].length === 1;
         for (const input of row.querySelectorAll('input[type="number"]')) {
-          if (writable(input)) setNumber(input, single ? values[0][0].trim() : data[input.name] ?? '');
+          if (writable(input)) writeCell(input, single ? values[0][0].trim() : data[input.name] ?? '');
         }
         if (!single && data.theta !== '' && Number.isFinite(Number(data.theta))) row.dataset.angleSign = Number(data.theta) < 0 ? -1 : 1;
       }
@@ -361,7 +375,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     const grid = rows();
     for (let row = range.top; row <= bottom; row++) {
       for (let col = range.left; col <= right; col++) {
-        if (writable(grid[row][col])) setNumber(grid[row][col], (single ? values[0][0] : values[row - range.top][col - range.left] ?? '').trim());
+        if (writable(grid[row][col])) writeCell(grid[row][col], (single ? values[0][0] : values[row - range.top][col - range.left] ?? '').trim());
       }
     }
     anchor = { row: range.top, col: range.left };

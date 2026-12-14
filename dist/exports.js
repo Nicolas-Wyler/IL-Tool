@@ -1,6 +1,6 @@
 import { fillSuperposition, colorField } from './field.js';
 import { waveFromRow, gratingAzimuth } from './linked-rows.js';
-import { gratingSquare } from './grating-geometry.js';
+import { rowGeometry } from './grating-geometry.js';
 import { scaleLength, scaleLabel } from './viewport.js';
 import { projectFilename, serializeSettings } from './settings.js';
 import { zipFiles, matrixCSV, additiveRegions, intersectPolygon } from './export-data.js';
@@ -47,11 +47,10 @@ function maskExport(snapshot, bounds, displaySize, resolution) {
   const centered = [], gratings = [], rows = ['type,source_row,vertex,x_um,y_um,normalized_intensity,color'];
   snapshot.rows.forEach((row, index) => {
     const azimuth = gratingAzimuth(row), efficiency = Number(row.efficiency);
-    const footprint = gratingSquare({ wavelengthNm: lambda, pitchNm: Infinity, workingDistanceUm: 0, widthUm: width, azimuthDeg: azimuth });
-    if (footprint && efficiency > 0) centered.push({ polygon: footprint.corners, weight: efficiency });
-    const square = gratingSquare({ wavelengthNm: lambda, pitchNm: row.pitch === '' && Number(row.theta) === 0 ? Infinity : Number(row.pitch),
-      workingDistanceUm: distance, widthUm: width, azimuthDeg: azimuth });
-    if (square) gratings.push({ polygon: square.corners, color: row.color, row: index + 1 });
+    const layout = rowGeometry(row, lambda, distance, width, azimuth);
+    if (!layout) return;
+    if (efficiency > 0) centered.push({ polygon: layout.footprint.corners, weight: efficiency });
+    gratings.push({ polygon: layout.grating.corners, color: row.color, row: index + 1 });
   });
   const maximum = centered.reduce((sum, square) => sum + square.weight, 0);
   let contents = '<rect width="640" height="640" fill="black"/><defs><clipPath id="viewport"><rect width="640" height="640"/></clipPath></defs><g clip-path="url(#viewport)">';
@@ -92,6 +91,7 @@ export function setupExport({ capture, fieldBounds, maskBounds, valid, prepare, 
     try {
       // Capture both viewports and one physical instant before asynchronous encoding.
       const snapshot = capture(), field = fieldBounds(), mask = maskBounds();
+      snapshot.layoutViewport = { ...snapshot.layoutViewport, x: mask.x, y: mask.y };
       const resolution = snapshot.exportResolution ?? SIZE;
       const fieldSize = document.querySelector('.field-surface').getBoundingClientRect().width;
       const maskSize = document.querySelector('.placeholder-square').getBoundingClientRect().width;

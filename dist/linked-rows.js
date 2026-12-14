@@ -35,6 +35,34 @@ export function linkRow(row, wavelength, workingDistance, mode) {
   return linked;
 }
 
+// Reconcile each edit with the last full-precision row. A table paste can
+// supply new geometry and explicit phase/radius values in the same edit.
+export function updateRow(row, wavelength, workingDistance, mode, previous, edits) {
+  const linked = linkRow(row, wavelength, workingDistance, mode);
+  const driver = mode === 'pitch' ? 'pitch' : 'theta';
+  const wavelengthChanged = previous && !Object.is(wavelength, previous.wavelength);
+  const driverChanged = previous && mode === previous.mode && (
+    numeric(row[driver]) !== numeric(previous.row[driver])
+    || Number(row[driver]) !== Number(previous.row[driver])
+  );
+  const geometryChanged = previous && (
+    !Object.is(workingDistance, previous.workingDistance)
+    || driverChanged || (mode === 'pitch' && wavelengthChanged)
+  );
+  function applyEdit(name, flag, reset) {
+    const edited = edits?.has(name) || (previous && row[name] !== previous.row[name]);
+    if ((edited || (row[flag] === true && !reset)) && numeric(row[name]) && row[name] !== linked[name]) {
+      linked[name] = row[name];
+      linked[flag] = true;
+    } else {
+      delete linked[flag];
+    }
+  }
+  applyEdit('phase', 'manualPhase', geometryChanged || wavelengthChanged);
+  applyEdit('radius', 'manualRadius', geometryChanged);
+  return { row: linked, wavelength, workingDistance, mode };
+}
+
 // The table retains the signed wave-angle convention. Place each grating
 // opposite its wave's transverse wavevector so the chosen order travels inward.
 export function gratingAzimuth(row) {

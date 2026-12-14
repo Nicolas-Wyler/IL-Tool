@@ -1,17 +1,12 @@
 import { inPlaneWavevector, TAU } from './field.js';
-import { gratingSquare } from './grating-geometry.js';
+import { rowGeometry } from './grating-geometry.js';
 
 export function maskBounds(rows, wavelength, distance, width) {
   const extent = { minX: -width / 2, maxX: width / 2, minY: -width / 2, maxY: width / 2 };
   for (const row of rows) {
-    const azimuth = row.gratingAzimuth;
-    const angle = azimuth * Math.PI / 180;
-    const half = width / 2 * (Math.abs(Math.cos(angle)) + Math.abs(Math.sin(angle)));
-    const square = gratingSquare({ wavelengthNm: wavelength, pitchNm: row.pitch === '' && row.theta !== '' && Number(row.theta) === 0 ? Infinity : Number(row.pitch),
-      workingDistanceUm: distance, widthUm: width, azimuthDeg: azimuth });
-    const corners = [...(square?.corners ?? []), { x: -half, y: -half }, { x: half, y: half }];
-    for (const point of corners) {
-      if (![point.x, point.y].every(Number.isFinite)) continue;
+    const layout = rowGeometry(row, wavelength, distance, width, row.gratingAzimuth);
+    if (!layout) continue;
+    for (const point of [...layout.grating.corners, ...layout.footprint.corners]) {
       extent.minX = Math.min(extent.minX, point.x); extent.maxX = Math.max(extent.maxX, point.x);
       extent.minY = Math.min(extent.minY, point.y); extent.maxY = Math.max(extent.maxY, point.y);
     }

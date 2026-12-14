@@ -1,5 +1,4 @@
-// All footprints are centered at the origin, so their common center is the
-// maximum possible overlap. Normalize intensities by the sum of efficiencies.
+// Full overlap is white, even when some footprints are displaced.
 export function fillCenterSquares(data, width, height, bounds, squares) {
   const intensity = new Float64Array(width * height);
   const valid = squares.filter(square => [square.width, square.azimuth, square.efficiency].every(Number.isFinite)
@@ -10,14 +9,15 @@ export function fillCenterSquares(data, width, height, bounds, squares) {
       const alpha = (square.azimuth % 360) * Math.PI / 180;
       const cos = Math.cos(alpha), sin = Math.sin(alpha), half = square.width / 2;
       const radius = half * (Math.abs(cos) + Math.abs(sin));
-      const left = Math.max(0, Math.floor(((-radius - bounds.x) / bounds.width + .5) * width));
-      const right = Math.min(width - 1, Math.ceil(((radius - bounds.x) / bounds.width + .5) * width));
-      const top = Math.max(0, Math.floor((.5 - (radius - bounds.y) / bounds.width) * height));
-      const bottom = Math.min(height - 1, Math.ceil((.5 - (-radius - bounds.y) / bounds.width) * height));
+      const dx = bounds.x - (square.center?.x ?? 0), dy = bounds.y - (square.center?.y ?? 0);
+      const left = Math.max(0, Math.floor(((-radius - dx) / bounds.width + .5) * width));
+      const right = Math.min(width - 1, Math.ceil(((radius - dx) / bounds.width + .5) * width));
+      const top = Math.max(0, Math.floor((.5 - (radius - dy) / bounds.width) * height));
+      const bottom = Math.min(height - 1, Math.ceil((.5 - (-radius - dy) / bounds.width) * height));
       for (let y = top; y <= bottom; y++) {
-        const v = bounds.y + (.5 - (y + .5) / height) * bounds.width;
+        const v = dy + (.5 - (y + .5) / height) * bounds.width;
         for (let x = left; x <= right; x++) {
-          const u = bounds.x + ((x + .5) / width - .5) * bounds.width;
+          const u = dx + ((x + .5) / width - .5) * bounds.width;
           if (Math.abs(u * cos + v * sin) <= half && Math.abs(-u * sin + v * cos) <= half) {
             intensity[y * width + x] += square.efficiency;
           }

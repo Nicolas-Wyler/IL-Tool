@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { gratingSquare } from '../dist/grating-geometry.js';
+import { gratingSquare, rowGeometry } from '../dist/grating-geometry.js';
+import { maskBounds } from '../dist/framing.js';
 import { normalizeGratingState } from '../dist/gratings.js';
 
 const parameters = { wavelengthNm: 20, pitchNm: 64, workingDistanceUm: 2000, widthUm: 80, azimuthDeg: 0 };
@@ -27,6 +28,22 @@ assert.equal(gratingSquare({ ...parameters, pitchNm: 20 }), null);
 assert.equal(gratingSquare({ ...parameters, pitchNm: 19 }), null);
 assert.equal(gratingSquare({ ...parameters, widthUm: 0 }), null);
 assert.equal(gratingSquare({ ...parameters, azimuthDeg: NaN }), null);
+
+const row = { pitch: '64', gratingAzimuth: 90, radius: '0', manualRadius: true };
+const layout = r => rowGeometry(r, 20, 2000, 80, r.gratingAzimuth);
+const automatic = layout({ ...row, manualRadius: false });
+near(automatic.grating.center.y, expectedRadius);
+near(automatic.footprint.center.y, 0);
+near(layout(row).grating.center.y, 0);
+near(layout(row).footprint.center.y, -expectedRadius);
+near(maskBounds([row], 20, 2000, 80).minY, -expectedRadius - 40);
+const moved = { ...row, radius: '1000.125' };
+near(layout(moved).grating.center.y, 1000.125);
+near(layout(moved).footprint.center.y, 1000.125 - expectedRadius);
+near(maskBounds([moved], 20, 2000, 80).maxY, 1040.125);
+assert.equal(layout({ ...row, radius: '-1' }), null);
+assert.equal(layout({ ...row, radius: '' }), null);
+assert.equal(layout({ ...row, pitch: '19' }), null);
 
 const legacy = normalizeGratingState({ schemaVersion: 2, rows: [['64', '1', '45']], fields: ['2000', '80', '100'] });
 assert.equal(legacy.fields[2], '2000');
