@@ -1,12 +1,22 @@
 import { inPlaneWavevector, TAU } from './field.js';
-import { rowGeometry } from './grating-geometry.js';
+import { rowGeometry, footprintRadius, squareAt } from './grating-geometry.js';
 
-export function maskBounds(rows, wavelength, distance, width) {
+export function maskBounds(rows, wavelength, distance, width, samples) {
   const extent = { minX: -width / 2, maxX: width / 2, minY: -width / 2, maxY: width / 2 };
   for (const row of rows) {
     const layout = rowGeometry(row, wavelength, distance, width, row.gratingAzimuth);
     if (!layout) continue;
-    for (const point of [...layout.grating.corners, ...layout.footprint.corners]) {
+    const corners = [...layout.grating.corners, ...layout.footprint.corners];
+    // Travel increases monotonically with wavelength, so only the two ends
+    // of the sampled band can extend the framing beyond the central square.
+    if (samples?.length > 1 && Number(row.efficiency ?? 1) > 0) {
+      for (const sample of [samples[0], samples.at(-1)]) {
+        const r = footprintRadius(layout, sample.wavelength, distance);
+        const square = squareAt(r, width, row.gratingAzimuth);
+        if (square) corners.push(...square.corners);
+      }
+    }
+    for (const point of corners) {
       extent.minX = Math.min(extent.minX, point.x); extent.maxX = Math.max(extent.maxX, point.x);
       extent.minY = Math.min(extent.minY, point.y); extent.maxY = Math.max(extent.maxY, point.y);
     }

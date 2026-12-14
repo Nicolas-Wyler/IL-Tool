@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { pathLengthUm, gratingSquare, rowGeometry } from '../dist/grating-geometry.js';
 import { maskBounds } from '../dist/framing.js';
 import { normalizeGratingState } from '../dist/gratings.js';
+import { wavelengthSamples } from '../dist/spectrum.js';
 
 const parameters = { wavelengthNm: 20, pitchNm: 64, workingDistanceUm: 2000, widthUm: 80, azimuthDeg: 0 };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -44,6 +45,21 @@ near(maskBounds([moved], 20, 2000, 80).maxY, 1040.125);
 assert.equal(layout({ ...row, radius: '-1' }), null);
 assert.equal(layout({ ...row, radius: '' }), null);
 assert.equal(layout({ ...row, pitch: '19' }), null);
+
+// The longest wavelength travels farthest beyond the nominal overlap.
+const samples = wavelengthSamples(20, 5, 12);
+const farthest = 2000 * Math.tan(Math.asin(samples.at(-1).wavelength / 64));
+for (const manualRadius of [false, true]) {
+  const source = { ...row, manualRadius, gratingAzimuth: -35, efficiency: .45 };
+  const extent = maskBounds([source], 20, 2000, 80, samples);
+  const radius = manualRadius ? 0 : expectedRadius;
+  const c = Math.cos(35 * Math.PI / 180), s = Math.sin(35 * Math.PI / 180);
+  const half = 40 * (c + s);
+  near(extent.minX, (radius - farthest) * c - half);
+  near(extent.maxY, (farthest - radius) * s + half);
+  near(extent.maxX, radius * c + half);
+  near(extent.minY, -radius * s - half);
+}
 
 const legacy = normalizeGratingState({ schemaVersion: 2, rows: [['64', '1', '45']], fields: ['2000', '80', '100'] });
 assert.equal(legacy.fields[2], '2000');

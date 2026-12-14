@@ -41,6 +41,7 @@ export function setupViewport(surface, { widthInput, getWidth, recenter, minZoom
   const hint = document.createElement('div'); hint.className = 'zoom-hint'; hint.setAttribute('aria-hidden', 'true');
   hint.textContent = 'Use Cmd/Ctrl + mouse wheel to zoom';
   surface.append(home, scale, hint);
+  const cross = surface.querySelector('.center-cross');
   const normalize = surface.querySelector('.normalize-control');
   const controls = normalize ? [home, normalize] : [home];
   let hintTimer, homeTimer;
@@ -62,8 +63,12 @@ export function setupViewport(surface, { widthInput, getWidth, recenter, minZoom
     return center || zoom !== view.zoom ? { ...view, zoom, ...center } : null;
   };
   function decorate() {
-    const { width } = bounds();
+    const { width, x, y } = bounds();
     if (!Number.isFinite(width) || width <= 0) { scale.hidden = true; return; }
+    if (cross) {
+      cross.style.left = `${(0.5 - x / width) * 100}%`;
+      cross.style.top = `${(0.5 + y / width) * 100}%`;
+    }
     scale.hidden = false;
     const length = scaleLength(width);
     scale.style.width = `${length / width * 100}%`;

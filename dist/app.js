@@ -40,6 +40,7 @@ const modeSwitch = document.querySelector('#edit-mode');
 const view = document.querySelector('#view');
 const component = document.querySelector('#field-component');
 const normalize = document.querySelector('#normalize');
+const normalizeMask = document.querySelector('#normalize-mask');
 const angle = document.querySelector('#polarization-angle');
 const ellipticity = document.querySelector('#ellipticity');
 const polarizationInputs = [angle, ellipticity];
@@ -506,9 +507,13 @@ table = setupTable(document.querySelector('#wave-table'), {
     recolorRows(); syncSelection();
   }
 });
-gratings = setupGratings({ isValid: () => Boolean(parameters), getRows: () => evaluatedRows().map((row, i) => ({
-  ...row, gratingAzimuth: gratingAzimuth(row), efficiency: parameters?.waves[i]?.efficiency ?? 0
-})) });
+gratings = setupGratings({
+  isValid: () => Boolean(parameters),
+  getSamples: () => parameters?.spectrum.samples,
+  getRows: () => evaluatedRows().map((row, i) => ({
+    ...row, gratingAzimuth: gratingAzimuth(row), efficiency: parameters?.waves[i]?.efficiency ?? 0
+  }))
+});
 const state = {
   capture: () => ({
     schemaVersion: 3, autoFramingVersion: 1, paletteVersion: 1, presetVersion: DEFAULT_PRESET, rows: captureRows(), editMode,
@@ -518,7 +523,7 @@ const state = {
     wavelength: numberText(wavelengthInput), spreadPercent: numberText(spreadInput), wavelengthSamples: sampleCount, phaseSeed,
     workingDistance: numberText(workingDistance), gratingWidth: numberText(gratingWidth),
     incidentPolarization: 'custom', polarizationAngle: numberText(angle), ellipticity: numberText(ellipticity),
-    fieldComponent, combineReal, normalizeBrightness: normalize.checked,
+    fieldComponent, combineReal, normalizeBrightness: normalize.checked, normalizeMask: normalizeMask.checked,
     view: view.value, fieldViewport: fieldViewport.capture(),
     layoutViewport: gratings.capture().viewport,
     timeSeconds, playbackSpeed, running, exportResolution, sweepPositions, projectName: projectName.value,
@@ -534,6 +539,7 @@ const state = {
     setNumber(ellipticity, polarization.ellipticity);
     combineReal = saved.combineReal === true;
     normalize.checked = saved.normalizeBrightness === true;
+    normalizeMask.checked = saved.normalizeMask === true;
     fieldComponent = ['x', 'y', 'z'].includes(saved.fieldComponent) ? saved.fieldComponent : incidentAxis();
     setNumber(wavelengthInput, saved.wavelength ?? '3.1');
     setNumber(spreadInput, saved.spreadPercent ?? '0');
@@ -556,6 +562,8 @@ const state = {
     syncRows();
     if (saved.paletteVersion !== 1 || needsPaletteRepair(saved.rows)) recolorRows(true);
     view.value = saved.view ?? 'complex';
+    // Clamp saved views against the restored spectrum and polarizations.
+    readParameters();
     fieldViewport.restore(saved.autoFramingVersion === 1 ? saved.fieldViewport : null);
     gratings.restore({ viewport: saved.autoFramingVersion === 1 ? saved.layoutViewport : null });
     timeSeconds = saved.timeSeconds ?? 0;
@@ -568,7 +576,7 @@ const state = {
     setNumber(document.querySelector('#sweep-positions'), sweepPositions);
     projectName.dataset.savedFingerprint = saved.projectSavedFingerprint ?? '';
     table.setSelectionMode(saved.selectionMode ?? false, false);
-    update(); table.refresh(); syncSelection(); formatNumbers();
+    render(); gratings.render(); table.refresh(); syncSelection(); formatNumbers();
     document.dispatchEvent(new Event('projectrestore'));
     if (saved.running && !play.disabled) play.click();
   }
@@ -610,6 +618,7 @@ setupPreferences({
   getSamples: () => sampleCount, setSamples: value => {
     sampleCount = value;
     if (readParameters()) render();
+    gratings.render();
   },
   getSeed: () => phaseSeed, setSeed: value => {
     phaseSeed = value;

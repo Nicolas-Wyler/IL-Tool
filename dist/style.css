@@ -120,7 +120,7 @@ canvas { display: block; width: 100%; aspect-ratio: 1; background: black; }
 .field-surface::after, .placeholder-square::after { content: ''; position: absolute; inset: 0; z-index: 4; border: 1px solid #383b44; border-radius: inherit; pointer-events: none; }
 .viewport-home { position: absolute; top: 9px; left: 9px; z-index: 2; width: 29px; height: 29px; display: grid; place-items: center; padding: 0; border-radius: 4px; background: #101114b8; color: white; border-color: #ffffff40; }
 .normalize-control { position: absolute; top: 9px; right: 9px; z-index: 2; display: flex; align-items: center; gap: 6px; height: 29px; padding: 0 8px; border: 1px solid #ffffff40; border-radius: 4px; background: #101114b8; color: white; cursor: pointer; }
-#normalize { width: 14px; height: 14px; margin: 0; accent-color: #91adff; cursor: pointer; }
+.normalize-control input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: #91adff; cursor: pointer; }
 .field-surface[data-view=phase] .normalize-control { display: none; }
 button.viewport-home, .normalize-control { opacity: 0; pointer-events: none; transition: opacity 500ms ease-out, background 120ms; }
 .show-home .viewport-home, .viewport-home:focus-visible, .show-home .normalize-control, .normalize-control:has(:focus-visible) { opacity: 1; pointer-events: auto; }
