@@ -1,9 +1,10 @@
+import { validExpression } from './expressions.js';
 import { readProjectFile } from './project-import.js';
 import { validResolution } from './preferences.js';
 const FORMAT = 'IL Tool';
 const VERSION = 1;
 const views = ['complex', 'intensity', 'phase', 'realSquared'];
-const numericText = value => typeof value === 'string' && (value === '' || Number.isFinite(Number(value)));
+const numericText = value => typeof value === 'string' && (value === '' || validExpression(value));
 const camera = value => value && [value.zoom, value.x, value.y].every(Number.isFinite) && value.zoom >= .025 && value.zoom <= 100;
 export const cleanProjectName = name => String(name ?? '').trim() || 'Untitled';
 export function projectFilename(name) {
@@ -26,6 +27,7 @@ export function parseSettings(text) {
   if (file?.format !== FORMAT || file.version !== VERSION || !s || s.schemaVersion !== 3
       || !['wave', 'pitch'].includes(s.editMode) || !views.includes(s.view)
       || !['wavelength', 'workingDistance', 'gratingWidth'].every(key => numericText(s[key]))
+      || s.varValue !== undefined && !(Number.isFinite(s.varValue) && s.varValue >= 0 && s.varValue <= 1)
       || !Array.isArray(s.rows) || s.rows.length > 10000
       || !s.rows.every(row => row && ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'].every(key => numericText(row[key]))
         && /^#[0-9a-f]{6}$/i.test(row.color)

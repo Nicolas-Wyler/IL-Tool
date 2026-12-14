@@ -35,10 +35,34 @@ export function linkRow(row, wavelength, workingDistance, mode) {
   return linked;
 }
 
-// Reconcile each edit with the last full-precision row. A table paste can
-// supply new geometry and explicit phase/radius values in the same edit.
-export function updateRow(row, wavelength, workingDistance, mode, previous, edits) {
-  const linked = linkRow(row, wavelength, workingDistance, mode);
+// At the wafer origin, -k_parallel · deltaR is positive for an outward
+// displacement because the selected order travels inward for either sign of θ.
+function phaseAtRadius(nominal, radius) {
+  if (!numeric(nominal.pitch) || !numeric(nominal.phase) || !numeric(nominal.radius)) return nominal.phase;
+  const turns = (Number(radius) - Number(nominal.radius)) * 1000 / Number(nominal.pitch);
+  if (Math.abs(turns - Math.round(turns)) < 1e-12) return nominal.phase;
+  return display(wrapDegrees(Number(nominal.phase) + 360 * (turns % 1)));
+}
+
+// A phase repeats every pitch. Choose the closest nonnegative radius to the
+// start of the edit, so typing intermediate digits cannot walk across pitches.
+function radiusAtPhase(nominal, phase, anchor) {
+  if (!numeric(nominal.pitch) || !numeric(nominal.phase) || !numeric(nominal.radius)) return anchor;
+  const pitchUm = Number(nominal.pitch) / 1000;
+  const angle = wrapDegrees(wrapDegrees(Number(phase)) - Number(phaseAtRadius(nominal, anchor)));
+  const shift = angle > 180 ? angle - 360 : angle;
+  if (Math.abs(shift) < 1e-9) return anchor;
+  const r = Number(anchor) + pitchUm * shift / 360;
+  if (Math.abs(r) < pitchUm * 1e-11) return '0';
+  return String(r < 0 ? r + pitchUm : r);
+}
+
+// Reconcile each edit with the last full-precision row.
+export function updateRow(row, wavelength, workingDistance, mode, previous, edits, phaseAnchor) {
+  const nominal = linkRow(row, wavelength, workingDistance, mode);
+  const linked = { ...nominal };
+  delete linked.manualPhase;
+  delete linked.manualRadius;
   const driver = mode === 'pitch' ? 'pitch' : 'theta';
   const wavelengthChanged = previous && !Object.is(wavelength, previous.wavelength);
   const driverChanged = previous && mode === previous.mode && (
@@ -49,17 +73,28 @@ export function updateRow(row, wavelength, workingDistance, mode, previous, edit
     !Object.is(workingDistance, previous.workingDistance)
     || driverChanged || (mode === 'pitch' && wavelengthChanged)
   );
-  function applyEdit(name, flag, reset) {
-    const edited = edits?.has(name) || (previous && row[name] !== previous.row[name]);
-    if ((edited || (row[flag] === true && !reset)) && numeric(row[name]) && row[name] !== linked[name]) {
-      linked[name] = row[name];
-      linked[flag] = true;
-    } else {
-      delete linked[flag];
-    }
+  const edited = name => edits?.has(name) || (previous && row[name] !== previous.row[name]);
+  const phaseEdit = phaseAnchor !== undefined || edited('phase');
+  const radiusEdit = edited('radius');
+  const coupled = numeric(nominal.pitch) && numeric(nominal.phase) && numeric(nominal.radius);
+  const recalculatePair = coupled && (phaseEdit || radiusEdit);
+  const usePhase = numeric(row.phase) && (phaseEdit ||
+    (row.manualPhase && !recalculatePair && !geometryChanged && !wavelengthChanged));
+  const useRadius = numeric(row.radius) && (radiusEdit ||
+    (row.manualRadius && !recalculatePair && !geometryChanged));
+
+  // Respect both values when supplied together (paste, restore or undo).
+  // An edit to either one alone recalculates its counterpart.
+  if (usePhase) linked.phase = row.phase;
+  if (useRadius) linked.radius = row.radius;
+  if (usePhase && !useRadius) {
+    const reference = geometryChanged ? nominal.radius : phaseAnchor ?? previous?.row.radius;
+    const anchor = numeric(reference) && Number(reference) >= 0 ? reference : nominal.radius;
+    linked.radius = radiusAtPhase(nominal, row.phase, anchor);
   }
-  applyEdit('phase', 'manualPhase', geometryChanged || wavelengthChanged);
-  applyEdit('radius', 'manualRadius', geometryChanged);
+  if (useRadius && !usePhase) linked.phase = phaseAtRadius(nominal, row.radius);
+  if (linked.radius !== nominal.radius) linked.manualRadius = true;
+  if (usePhase && linked.phase !== phaseAtRadius(nominal, linked.radius)) linked.manualPhase = true;
   return { row: linked, wavelength, workingDistance, mode };
 }
 

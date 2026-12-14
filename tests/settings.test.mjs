@@ -33,3 +33,9 @@ assert.deepEqual(parseSettings(serializeSettings(manual)), manual);
 for (const flag of ['manualColor', 'manualPhase', 'manualRadius']) {
   assert.throws(() => serializeSettings({ ...manual, rows: manual.rows.map(row => ({ ...row, [flag]: 'true' })) }));
 }
+
+const sweep = { ...project, varValue: 0, gratingWidth: '80+20*var',
+  rows: project.rows.map(row => ({ ...row, phase: '360*var', efficiency: '1-var/2' })) };
+assert.deepEqual(parseSettings(serializeSettings(sweep)), sweep);
+for (const varValue of [-.01, 1.01, null, '0']) assert.throws(() => serializeSettings({ ...sweep, varValue }));
+assert.throws(() => serializeSettings({ ...sweep, gratingWidth: 'var+foo' }));

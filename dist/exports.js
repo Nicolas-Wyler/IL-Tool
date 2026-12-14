@@ -1,3 +1,4 @@
+import { resolveProject } from './parameter-inputs.js';
 import { fillSuperposition, colorField } from './field.js';
 import { waveFromRow, gratingAzimuth } from './linked-rows.js';
 import { rowGeometry } from './grating-geometry.js';
@@ -95,11 +96,12 @@ export function setupExport({ capture, fieldBounds, maskBounds, valid, prepare, 
       const resolution = snapshot.exportResolution ?? SIZE;
       const fieldSize = document.querySelector('.field-surface').getBoundingClientRect().width;
       const maskSize = document.querySelector('.placeholder-square').getBoundingClientRect().width;
-      const waves = snapshot.rows.map(row => waveFromRow(row, Number(snapshot.wavelength)));
+      const evaluated = resolveProject(snapshot);
+      const waves = evaluated.rows.map(row => waveFromRow(row, Number(evaluated.wavelength)));
       const ceiling = Math.max(1, waves.reduce((sum, wave) => sum + wave.amplitude, 0) ** 2);
       const real = new Float64Array(resolution * resolution), imaginary = new Float64Array(resolution * resolution);
       fillSuperposition(real, imaginary, resolution, resolution, field.width, snapshot.timeSeconds, waves, field.x, field.y);
-      const left = maskExport(snapshot, mask, maskSize, resolution);
+      const left = maskExport(evaluated, mask, maskSize, resolution);
       const files = [{ name: 'mask.svg', data: left.drawing }, { name: 'mask-polygons.csv', data: left.data },
         { name: projectFilename(snapshot.projectName), data: serializeSettings(snapshot) }];
       const canvas = document.createElement('canvas'); canvas.width = canvas.height = resolution;

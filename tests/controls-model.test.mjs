@@ -37,6 +37,8 @@ rowHistory.redo(); assert.equal(project.rows.length, 2);
 assert.equal(project.rows[1].color, '#abcdef');
 
 assert.equal(formatNumber('23.0940107676'), '23.09');
+assert.equal(formatNumber('155.467591787', 6), '155.467592');
+assert.equal(formatNumber('0.0001111111', 6), '0.000111');
 assert.equal(formatNumber('20'), '20');
 assert.equal(formatNumber(''), '');
 assert.equal(formatNumber('1.2'), '1.2');

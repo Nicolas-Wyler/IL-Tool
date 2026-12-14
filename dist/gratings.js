@@ -26,7 +26,7 @@ export function normalizeGratingState(saved) {
   };
 }
 
-export function setupGratings({ getRows }) {
+export function setupGratings({ getRows, isValid }) {
   const wavelength = document.querySelector('#wavelength');
   const workingDistance = document.querySelector('#working-distance');
   const gratingWidth = document.querySelector('#grating-width');
@@ -44,10 +44,15 @@ export function setupGratings({ getRows }) {
   const pixels = context.createImageData(640, 640);
   const geometry = () => maskBounds(getRows(), numberValue(wavelength), numberValue(workingDistance), numberValue(gratingWidth));
   const viewport = setupViewport(plot, { getWidth: () => maskWidth(geometry()), recenter: bounds => maskViewCenter(geometry(), bounds), minZoom: .5, elasticZoom: true, unit: 'µm', render });
-  function render() {
+  function clear() {
     svg.replaceChildren();
     context.fillStyle = 'black';
     context.fillRect(0, 0, 640, 640);
+    plot.setAttribute('aria-label', 'Empty grating layout');
+  }
+  function render() {
+    clear();
+    if (!isValid()) return;
     viewport.refresh();
     const lambda = numberValue(wavelength), distance = numberValue(workingDistance);
     const width = numberValue(gratingWidth), bounds = viewport.bounds(), side = bounds.width;
