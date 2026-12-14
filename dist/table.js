@@ -51,17 +51,20 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     if (selecting) setSelectionMode(false);
     else { stopEditing(); anchor = end = null; clearRows(); paint(); }
   });
-  const rows = () => [...body.rows].map(row => [...row.querySelectorAll('input[data-parameter]')]);
+  // Include read-only path lengths in grid navigation and cell copies, but
+  // leave the six editable/linked columns of the row clipboard unchanged.
+  const cells = 'input[data-parameter], input[data-path]';
+  const rows = () => [...body.rows].map(row => [...row.querySelectorAll(cells)]);
   const writable = input => input.dataset.derived !== 'true';
   const locate = target => {
-    const input = target.closest('td')?.querySelector('input[data-parameter]');
+    const input = target.closest('td')?.querySelector(cells);
     if (!input) return null;
     const grid = rows();
     const row = grid.findIndex(cells => cells.includes(input));
     return row < 0 ? null : { row, col: grid[row].indexOf(input) };
   };
   function prepare() {
-    for (const input of body.querySelectorAll('input[data-parameter]')) {
+    for (const input of body.querySelectorAll(cells)) {
       input.disabled = selecting || !writable(input);
       input.readOnly = input.disabled;
       input.tabIndex = input.disabled ? -1 : 0;
@@ -254,7 +257,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
   });
   const rowContext = event => table.contains(event.target)
     || !event.target.closest?.('input, textarea, select, [contenteditable=true]');
-  const names = () => rows()[0]?.map(input => input.name) ?? ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'];
+  const names = () => rows()[0]?.filter(input => !input.hasAttribute('data-path')).map(input => input.name) ?? ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'];
   function removeSelected() {
     const selected = checkedRows();
     if (!selected.length) return;

@@ -48,19 +48,24 @@ export function fillSuperposition(real, imaginary, width, height, sideNm, timeSe
     if (wave.amplitude === 0) continue;
     const { ku, kv } = inPlaneWavevector(wave);
     const origin = phaseAt(centerU + (-sideNm + du) / 2, centerV + (sideNm - dv) / 2, timeSeconds, wave);
-    const cosStep = Math.cos(ku * du);
-    const sinStep = Math.sin(ku * du);
-    for (let y = 0; y < height; y++) {
-      let re = wave.amplitude * Math.cos(origin - kv * dv * y);
-      let im = wave.amplitude * Math.sin(origin - kv * dv * y);
-      for (let x = 0; x < width; x++) {
-        const index = y * width + x;
-        real[index] += re;
-        imaginary[index] += im;
-        const nextReal = re * cosStep - im * sinStep;
-        im = im * cosStep + re * sinStep;
-        re = nextReal;
-      }
+    addPlaneWave(real, imaginary, width, height, ku * du, kv * dv, origin, wave.amplitude);
+  }
+}
+
+// A spectral intensity cross term needs just the real (cosine) component.
+export function addPlaneWave(real, imaginary, width, height, stepU, stepV, origin, amplitude) {
+  const cosStep = Math.cos(stepU);
+  const sinStep = Math.sin(stepU);
+  for (let y = 0; y < height; y++) {
+    let re = amplitude * Math.cos(origin - stepV * y);
+    let im = amplitude * Math.sin(origin - stepV * y);
+    for (let x = 0; x < width; x++) {
+      const index = y * width + x;
+      real[index] += re;
+      if (imaginary) imaginary[index] += im;
+      const nextReal = re * cosStep - im * sinStep;
+      im = im * cosStep + re * sinStep;
+      re = nextReal;
     }
   }
 }
@@ -75,9 +80,15 @@ export function phaseRGB(phase) {
 
 const phasePalette = Array.from({ length: 4096 }, (_, i) => phaseRGB(TAU * i / 4096));
 
-export function colorField(real, imaginary, mode, ceiling, data) {
+export function intensityLabel(mode, spectral) {
+  if (mode === 'realSquared') return '[Re(Ẽ)]² (a.u.)';
+  return mode === 'intensity' && spectral ? '⟨|Ẽ|²⟩ (a.u.)' : '|Ẽ|² (a.u.)';
+}
+
+export function colorField(real, imaginary, mode, ceiling, data, averaged = null) {
+  const intensityMap = mode === 'intensity' && averaged;
   for (let index = 0; index < real.length; index++) {
-    const re = real[index], im = imaginary[index], raw = re * re + im * im;
+    const re = real[index], im = imaginary[index], raw = intensityMap ? intensityMap[index] : re * re + im * im;
     const intensity = raw > ceiling * 1e-24 ? raw : 0, offset = index * 4;
     if (mode === 'complex' || mode === 'phase') {
       const brightness = intensity === 0 ? 0 : mode === 'complex' ? Math.min(1, intensity / ceiling) : 1;

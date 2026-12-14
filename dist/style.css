@@ -66,6 +66,9 @@ canvas { display: block; width: 100%; aspect-ratio: 1; background: black; }
 .center-cross::after { width: 1px; height: 9px; top: 0; left: 4px; }
 
 .master-controls { margin-bottom: 18px; }
+#spectrum-status { margin: -10px 0 16px; color: #a7aab4; font-size: 12px; overflow-wrap: anywhere; }
+#spectrum-status.warning { color: #ffce86; }
+#spectrum-status.error { color: #ffb4b4; }
 .master-controls label { width: 132px; max-width: 100%; }
 
 /* Compact spreadsheet tables; only the shared header is visible. */
@@ -75,7 +78,7 @@ canvas { display: block; width: 100%; aspect-ratio: 1; background: black; }
 .parameter-table td { padding: 0; border: 1px solid #383b44; background: #1a1c22; position: relative; }
 .parameter-table .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .parameter-table label { display: block; }
-.parameter-table input[data-parameter] { display: block; margin: 0; border: 0; border-radius: 0; background: transparent; padding: 10px 9px; outline: none; width: 100%; }
+.parameter-table input:is([data-parameter], [data-path]) { display: block; margin: 0; border: 0; border-radius: 0; background: transparent; padding: 10px 9px; outline: none; width: 100%; }
 .parameter-table input[readonly] { cursor: default; user-select: none; }
 #parameters [data-parameter][data-variable=true] { color: #a9c4ff; }
 #parameters [data-parameter][aria-invalid=true] {
@@ -118,8 +121,9 @@ button.viewport-home { opacity: 0; pointer-events: none; transition: opacity 500
 .show-zoom-hint .zoom-hint { opacity: 1; }
 
 main { width: 100%; }
-.unified-master { display: grid; grid-template-columns: repeat(3, minmax(0, 200px)); gap: 16px; align-items: end; }
+.unified-master { display: grid; grid-template-columns: repeat(5, minmax(0, 200px)) minmax(max-content, 1fr); gap: 16px; align-items: end; }
 .unified-master label { width: auto; }
+#coherence-length { color: #a7aab4; background: #14161b; }
 .edit-mode { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; color: #a7aab4; font-size: 12px; }
 #edit-mode { width: 44px; height: 24px; padding: 3px; background: #343c51; border-color: #57647f; border-radius: 20px; }
 #edit-mode span { display: block; width: 16px; height: 16px; border-radius: 50%; background: #e6e8ed; transition: transform 120ms; }
@@ -144,7 +148,6 @@ main { width: 100%; }
 .unified-master label > input { display: block; }
 @media (hover: hover) { body:not(.touch-input) .brand-icon:not(:disabled):hover {  filter: brightness(1.2); box-shadow: 0 0 12px #91adff99; } }
 @media (max-width: 680px) { .plots { grid-template-columns: minmax(0, 1fr); gap: 32px; } }
-@media (max-width: 600px) { .unified-master { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } }
 
 .parameter-table .select-column { width: 30px; padding: 0 8px 8px 0; }
 .parameter-table .select-cell { width: 30px; border: 0; background: transparent; padding-right: 8px; }
@@ -203,11 +206,9 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; padding: 0; vertica
 }
 
 .plots .plot { padding: 0; }
-.unified-master { grid-template-columns: repeat(3, minmax(0, 200px)) 1fr; }
 .file-controls { display: flex; gap: 8px; justify-self: end; }
 .file-controls button { min-width: 64px; }
 @media (max-width: 600px) {
-  .unified-master { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .file-controls { grid-column: 1 / -1; }
 }
 
@@ -230,7 +231,6 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; padding: 0; vertica
 
 .app-brand .file-controls { grid-column: 3; grid-row: 1; margin-left: 0; font-size: 14px; }
 .app-brand #update { margin-left: 0; }
-.unified-master { grid-template-columns: repeat(3, minmax(0, 200px)) minmax(max-content, 1fr); }
 .unified-master .edit-mode { align-self: stretch; display: grid; grid-template-columns: max-content max-content; grid-template-rows: 1.4em minmax(0, 1fr); gap: 7px 9px; width: max-content; margin: 0; white-space: nowrap; justify-self: end; }
 .unified-master .edit-mode > span:first-child { grid-area: 1 / 1; }
 .unified-master .edit-mode > span:last-child { grid-area: 1 / 2; text-align: right; }
@@ -238,10 +238,12 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; padding: 0; vertica
 .unified-master #edit-mode span { width: auto; height: 100%; aspect-ratio: 1; transform: none; }
 .unified-master #edit-mode[aria-checked=true] { justify-content: end; }
 .unified-master sub { line-height: 0; }
-@media (max-width: 900px) { .unified-master { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 600px) {
-  .unified-master { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .unified-master { gap: 8px; }
   .unified-master .edit-mode { column-gap: 4px; font-size: 11px; }
+}
+@media (max-width: 500px) {
+  .unified-master { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 380px) { .app-brand .file-controls button { min-width: 0; padding: 8px; } }
 

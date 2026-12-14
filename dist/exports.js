@@ -1,7 +1,8 @@
+import { spectrumFor, coherenceLengthNm, fillSpectralIntensity } from './spectrum.js';
 import { resolveProject } from './parameter-inputs.js';
-import { fillSuperposition, colorField } from './field.js';
+import { fillSuperposition, colorField, intensityLabel } from './field.js';
 import { waveFromRow, gratingAzimuth } from './linked-rows.js';
-import { rowGeometry } from './grating-geometry.js';
+import { pathLengthUm, rowGeometry } from './grating-geometry.js';
 import { scaleLength, scaleLabel } from './viewport.js';
 import { projectFilename, serializeSettings } from './settings.js';
 import { zipFiles, matrixCSV, additiveRegions, intersectPolygon } from './export-data.js';
@@ -21,7 +22,7 @@ function scaleSVG(bounds, unit, displaySize) {
     + `<path d="M${right - width},${bottom - 5 * s}v${5 * s}h${width}v${-5 * s}" fill="none" stroke="white" stroke-width="${s}"/></g>`;
 }
 
-function legendSVG(mode, displaySize) {
+function legendSVG(mode, displaySize, average) {
   const s = SIZE / displaySize, width = Math.min(SIZE / 2, 212 * s), x = 12 * s;
   const complex = mode === 'complex', brightness = mode !== 'phase', phase = mode === 'phase' || complex;
   const height = (14 + (complex ? 2 : 1) * 26) * s, y = SIZE - 12 * s - height;
@@ -31,7 +32,7 @@ function legendSVG(mode, displaySize) {
   let result = gradients + `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="${5 * s}" fill="#101114" fill-opacity=".7" stroke="#ffffff" stroke-opacity=".15" stroke-width="${s}"/>`;
   let top = y + 7 * s;
   if (brightness) {
-    const label = mode === 'realSquared' ? '[Re(Ẽ)]² (a.u.)' : '|Ẽ|² (a.u.)';
+    const label = intensityLabel(mode, average);
     if (complex) { result += labels(top + 8 * s, '0', label, '1'); top += 14 * s; }
     result += ramp(top, 'brightness'); top += 12 * s;
     if (!complex) { result += labels(top + 11 * s, '0', label, '1'); top += 14 * s; }
@@ -101,19 +102,26 @@ export function setupExport({ capture, fieldBounds, maskBounds, valid, prepare, 
       const ceiling = Math.max(1, waves.reduce((sum, wave) => sum + wave.amplitude, 0) ** 2);
       const real = new Float64Array(resolution * resolution), imaginary = new Float64Array(resolution * resolution);
       fillSuperposition(real, imaginary, resolution, resolution, field.width, snapshot.timeSeconds, waves, field.x, field.y);
+      const gap = Number(evaluated.workingDistance);
+      const spectrum = spectrumFor(waves, Number(evaluated.wavelength), Number(evaluated.spreadPercent), snapshot.wavelengthSamples, gap);
+      if (spectrum.error) throw new Error(spectrum.error);
+      const averaged = spectrum.needsAverage ? new Float64Array(real.length) : null;
+      if (averaged) fillSpectralIntensity(averaged, resolution, resolution, field, waves, gap, spectrum.samples);
       const left = maskExport(evaluated, mask, maskSize, resolution);
       const files = [{ name: 'mask.svg', data: left.drawing }, { name: 'mask-polygons.csv', data: left.data },
         { name: projectFilename(snapshot.projectName), data: serializeSettings(snapshot) }];
+      if (spectrum.fwhm > 0) files.push({ name: 'spectrum.csv', data: 'wavelength_nm,weight\n'
+        + spectrum.samples.map(s => `${s.wavelength},${s.weight}`).join('\n') + '\n' });
       const canvas = document.createElement('canvas'); canvas.width = canvas.height = resolution;
       const context = canvas.getContext('2d'), pixels = context.createImageData(resolution, resolution);
       const modes = [['complex','complex-field'], ['intensity','intensity'], ['phase','phase'], ['realSquared','real-squared']];
       for (const [mode, name] of modes) {
-        colorField(real, imaginary, mode, ceiling, pixels.data); context.putImageData(pixels, 0, 0);
-        files.push({ name: `${name}.png`, data: await pngWithOverlays(canvas, legendSVG(mode, fieldSize) + scaleSVG(field, 'nm', fieldSize), resolution) });
+        colorField(real, imaginary, mode, ceiling, pixels.data, averaged); context.putImageData(pixels, 0, 0);
+        files.push({ name: `${name}.png`, data: await pngWithOverlays(canvas, legendSVG(mode, fieldSize, spectrum.samples.length > 1) + scaleSVG(field, 'nm', fieldSize), resolution) });
       }
       const values = {
         'complex-real': i => real[i], 'complex-imaginary': i => imaginary[i],
-        intensity: i => real[i] ** 2 + imaginary[i] ** 2,
+        intensity: i => averaged ? averaged[i] : real[i] ** 2 + imaginary[i] ** 2,
         'phase-radians': i => Math.atan2(imaginary[i], real[i]), 'real-squared': i => real[i] ** 2
       };
       for (const [name, value] of Object.entries(values)) files.push({ name: `${name}.csv`, data: matrixCSV(resolution, resolution, value) });
@@ -121,6 +129,15 @@ export function setupExport({ capture, fieldBounds, maskBounds, valid, prepare, 
         `${i},${field.x + ((i + .5) / resolution - .5) * field.width},${field.y + (.5 - (i + .5) / resolution) * field.width}`).join('\n') + '\n' });
       const { projectSavedFingerprint, ...settings } = snapshot;
       files.push({ name: 'metadata.json', data: JSON.stringify({ settings, fieldBoundsNm: field, maskBoundsUm: mask,
+        pathLengthsUm: evaluated.rows.map(row => pathLengthUm(gap, Number(row.radius))),
+        spectrum: {
+          centerNm: Number(evaluated.wavelength), spreadPercent: Number(evaluated.spreadPercent), fwhmNm: spectrum.fwhm,
+          profile: spectrum.fwhm > 0 ? 'sinc² in wavelength, first zero to first zero, normalized midpoint weights' : 'monochromatic',
+          samplesUsed: spectrum.samples.length, estimatedMinimumSamples: spectrum.minSamples,
+          estimatedCoherenceLengthNm: spectrum.fwhm === 0 ? 'Infinity' : coherenceLengthNm(Number(evaluated.wavelength), Number(evaluated.spreadPercent)),
+          intensity: spectrum.samples.length > 1 ? 'weighted mean of intensities at fixed mask geometry' : 'central wavelength',
+          otherViews: 'central wavelength, including mask footprints'
+        },
         matrixShape: [resolution, resolution], samples: 'pixel centers; columns increase x; rows decrease y',
         units: { real: 'a.u.', imaginary: 'a.u.', intensity: 'a.u.', phase: 'radians', realSquared: 'a.u.' },
         displayIntensityDivisor: ceiling, csvValues: 'raw, unnormalized; phase at exact zero is undefined' }, null, 2) });

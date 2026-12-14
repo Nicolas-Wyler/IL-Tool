@@ -38,7 +38,7 @@ export function setNumber(input, value) {
   const result = expressionValue(raw);
   const editing = document.activeElement === input && !input.readOnly && input.dataset.derived !== 'true';
   input.value = editing || !Number.isFinite(result.value) || input.getAttribute('aria-invalid') === 'true'
-    ? raw : formatNumber(result.value, input.name === 'radius' ? 6 : 2);
+    ? raw : formatNumber(result.value, ['radius', 'pathLength', 'spreadPercent', 'wavelength'].includes(input.name) ? 6 : 2);
 }
 const fields = 'input[data-parameter], input[type="number"]';
 export function formatNumbers(root = document) {
