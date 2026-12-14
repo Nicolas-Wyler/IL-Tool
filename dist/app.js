@@ -14,7 +14,7 @@ import { setupGratings } from './gratings.js';
 import { setupUpdates } from './updates.js';
 import { LIGHT_SPEED, fillSuperposition, colorField } from './field.js';
 
-import { linkRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
+import { updateRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
 
 const DEFAULT_PRESET = '2026-10-22-contact-holes';
 const form = document.querySelector('#parameters');
@@ -58,37 +58,49 @@ function recolorRows(preserveManual = false) {
   }
   inputs.forEach((input, index) => { setRowColor(input, colors[index]); input.closest('tr').dataset.manualColor = 'false'; });
 }
-function captureRows() {
-  return [...waveList.children].map(row => ({
-    ...Object.fromEntries(rowNames.map(name => [name, numberText(row.querySelector(`[name="${name}"]`))])),
-    color: row.querySelector('.row-color').value, manualColor: row.dataset.manualColor === 'true',
-    selected: row.dataset.selected === 'true', angleSign: Number(row.dataset.angleSign) || 1
-  }));
-}
-function syncRows() {
-  [...waveList.children].forEach((row, index) => {
-    const linked = linkRow(captureRow(row), numberValue(wavelengthInput), numberValue(workingDistance), editMode);
-    row.dataset.angleSign = linked.angleSign;
-    for (const name of rowNames) {
-      const input = row.querySelector(`[name="${name}"]`);
-      const derived = name === 'radius' || name === 'phase' || (editMode === 'pitch' ? name === 'theta' : name === 'pitch');
-      input.dataset.derived = String(derived);
-      if (derived) setNumber(input, linked[name]);
-      input.required = !derived;
-      input.readOnly = derived || Boolean(table?.isSelecting());
-      input.disabled = input.readOnly;
-      input.tabIndex = input.disabled ? -1 : 0;
-      input.closest('td').classList.toggle('derived', derived);
-      input.setAttribute('aria-readonly', String(derived));
-      input.placeholder = (name === 'pitch' && linked.theta !== '' && Number(linked.theta) === 0)
-        || (name === 'radius' && Math.abs(Number(linked.theta)) === 90) ? '∞' : '';
-    }
-  });
-  modeSwitch.setAttribute('aria-checked', String(editMode === 'pitch'));
-}
+const rowLinks = new WeakMap();
 function captureRow(row) {
+  const linked = rowLinks.get(row)?.row;
   return { ...Object.fromEntries(rowNames.map(name => [name, numberText(row.querySelector(`[name="${name}"]`))])),
+    ...(linked?.manualPhase && { manualPhase: true }),
+    ...(linked?.manualRadius && { manualRadius: true }),
     angleSign: Number(row.dataset.angleSign) || 1 };
+}
+function captureRows() {
+  return [...waveList.children].map(row => {
+    const { angleSign, ...values } = captureRow(row);
+    return { ...values, color: row.querySelector('.row-color').value, manualColor: row.dataset.manualColor === 'true',
+      selected: row.dataset.selected === 'true', angleSign };
+  });
+}
+function syncRow(row, event, saved) {
+  const current = captureRow(row);
+  if (saved?.manualPhase) current.manualPhase = true;
+  if (saved?.manualRadius) current.manualRadius = true;
+  const next = updateRow(current, numberValue(wavelengthInput), numberValue(workingDistance), editMode,
+    rowLinks.get(row), event?.detail?.edits?.get(row));
+  rowLinks.set(row, next);
+  const linked = next.row;
+  row.dataset.angleSign = linked.angleSign;
+  for (const name of rowNames) {
+    const input = row.querySelector(`[name="${name}"]`);
+    const derived = editMode === 'pitch' ? name === 'theta' : name === 'pitch';
+    input.dataset.derived = String(derived);
+    // Leave the native input buffer alone while typing a sign or decimal.
+    if (derived || (input !== event?.target && linked[name] !== current[name])) setNumber(input, linked[name]);
+    input.required = !derived;
+    input.readOnly = derived || Boolean(table?.isSelecting());
+    input.disabled = input.readOnly;
+    input.tabIndex = input.disabled ? -1 : 0;
+    input.closest('td').classList.toggle('derived', derived);
+    input.setAttribute('aria-readonly', String(derived));
+    input.placeholder = (name === 'pitch' && linked.theta !== '' && Number(linked.theta) === 0)
+      || (name === 'radius' && Math.abs(Number(linked.theta)) === 90) ? '∞' : '';
+  }
+}
+function syncRows(event) {
+  for (const row of waveList.children) syncRow(row, event);
+  modeSwitch.setAttribute('aria-checked', String(editMode === 'pitch'));
 }
 function readParameters() {
   const inputs = [...form.querySelectorAll('input[type="number"]')];
@@ -98,13 +110,13 @@ function readParameters() {
       input.setCustomValidity('Enter a value greater than zero.');
     }
     if (input.name === 'efficiency' && (numberValue(input) < 0 || numberValue(input) > 1)) input.setCustomValidity('Enter an efficiency between zero and one.');
-    if (input.name === 'theta' && Math.abs(numberValue(input)) > 90) input.setCustomValidity('Enter an angle between −90° and 90°.');
+    if (input.name === 'theta' && Math.abs(numberValue(input)) >= 90) input.setCustomValidity('Enter an angle strictly between −90° and 90°.');
     if (input.name === 'pitch' && editMode === 'pitch' && numberValue(input) <= numberValue(wavelengthInput)) {
       input.setCustomValidity('Pitch must exceed wavelength.');
     }
   }
-  const valid = inputs.every(input => input.name === 'radius' || input.name === 'pitch' && editMode === 'wave'
-    || input.validity.valid && Number.isFinite(numberValue(input)));
+  const valid = inputs.every(input => input.name === 'pitch' && editMode === 'wave'
+    || input.validity.valid && Number.isFinite(numberValue(input)) && (input.name !== 'radius' || numberValue(input) >= 0));
   play.disabled = !valid || waveList.children.length === 0;
   if (!valid) { stop(); return false; }
   const waves = captureRows().map(row => waveFromRow(row, numberValue(wavelengthInput)));
@@ -172,13 +184,17 @@ function changeSpeed(factor) {
 slower.addEventListener('click', () => changeSpeed(0.5));
 faster.addEventListener('click', () => changeSpeed(2));
 
-function update() {
-  syncRows();
+function update(event) {
+  syncRows(event);
   if (readParameters()) render();
   gratings?.render();
 }
 function addWave(saved) {
-  if (!saved) saved = waveList.lastElementChild ? captureRow(waveList.lastElementChild) : {};
+  if (!saved) {
+    saved = waveList.lastElementChild ? captureRow(waveList.lastElementChild) : {};
+    delete saved.manualPhase;
+    delete saved.manualRadius;
+  }
   const row = waveTemplate.cloneNode(true), id = nextWaveId++;
   row.setAttribute('aria-label', `Row ${id}`);
   row.dataset.angleSign = saved.angleSign ?? (Number(saved.theta ?? 30) < 0 ? -1 : 1);
@@ -195,7 +211,7 @@ function addWave(saved) {
   row.dataset.selected = String(Boolean(saved.selected));
   row.querySelector('[data-remove-row]').setAttribute('aria-label', `Remove row ${id}`);
   waveList.append(row);
-  syncRows(); formatNumbers(row); syncSelection();
+  syncRow(row, null, saved); formatNumbers(row); syncSelection();
   return row;
 }
 waveList.replaceChildren();
@@ -219,8 +235,13 @@ form.addEventListener('input', event => {
   if (event.target.matches('.row-color')) {
     event.target.defaultValue = event.target.value; event.target.closest('tr').dataset.manualColor = 'true';
   }
-  update();
+  update(event);
 });
+function restoreClearedValue(event) {
+  if (event.target.matches('[name="phase"], [name="radius"]') && numberText(event.target) === '') update();
+}
+form.addEventListener('tablecommit', restoreClearedValue);
+form.addEventListener('change', restoreClearedValue);
 form.addEventListener('change', event => {
   if (event.target.matches('.row-color')) {
     event.target.defaultValue = event.target.value; event.target.closest('tr').dataset.manualColor = 'true'; update();
@@ -238,6 +259,7 @@ fieldViewport = setupViewport(document.querySelector('.field-surface'), {
   getWidth: () => interferenceWidth(captureRows().map(row => waveFromRow(row, numberValue(wavelengthInput))), numberValue(wavelengthInput)), elasticZoom: true, unit: 'nm', render
 });
 table = setupTable(document.querySelector('#wave-table'), {
+  rowValues: captureRow,
   addRow: () => { addWave(); recolorRows(); },
   removeRows: rows => { rows.forEach(row => row.remove()); recolorRows(); syncSelection(); },
   duplicateRows: rows => {
@@ -319,7 +341,7 @@ document.addEventListener('keydown', event => {
 }, true);
 
 const projectControls = setupFileControls({ capture: state.capture, restore: saved => state.restore({ ...saved, presetVersion: DEFAULT_PRESET }), checkpoint: () => history.checkpoint() });
-setupExport({ capture: state.capture, fieldBounds: () => fieldViewport.bounds(), maskBounds: () => gratings.bounds(), valid: readParameters,
+setupExport({ capture: state.capture, fieldBounds: () => fieldViewport.bounds(), maskBounds: gratings.exportBounds, valid: readParameters,
   prepare: projectControls.ensureProjectName, onExport: projectControls.markSaved });
 setupPreferences({ getResolution: () => exportResolution, setResolution: value => { exportResolution = value; }, resetProgram: () => {
   history.checkpoint();

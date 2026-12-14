@@ -1,7 +1,7 @@
 import { numberValue } from './numbers.js';
-import { maskBounds, maskWidth, maskViewCenter } from './framing.js';
+import { maskBounds, maskWidth, maskViewCenter, centerIfFits } from './framing.js';
 import { setupViewport } from './viewport.js';
-import { gratingSquare } from './grating-geometry.js';
+import { rowGeometry } from './grating-geometry.js';
 import { fillCenterSquares } from './center-squares.js';
 
 export function normalizeGratingState(saved) {
@@ -61,13 +61,11 @@ export function setupGratings({ getRows }) {
     let count = 0;
     for (const row of getRows()) {
       const azimuth = row.gratingAzimuth;
-      centers.push({ width, azimuth, efficiency: Number(row.efficiency) });
-      const square = gratingSquare({ wavelengthNm: lambda,
-        pitchNm: row.pitch === '' && Number(row.theta) === 0 ? Infinity : Number(row.pitch),
-        workingDistanceUm: distance, widthUm: width, azimuthDeg: azimuth });
-      if (!square) continue;
+      const layout = rowGeometry(row, lambda, distance, width, azimuth);
+      if (!layout) continue;
+      centers.push({ width, azimuth, efficiency: Number(row.efficiency), center: layout.footprint.center });
       const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-      polygon.setAttribute('points', square.corners.map(point => `${point.x},${-point.y}`).join(' '));
+      polygon.setAttribute('points', layout.grating.corners.map(point => `${point.x},${-point.y}`).join(' '));
       polygon.classList.add('grating-outline');
       polygon.style.stroke = polygon.style.fill = row.color;
       polygon.style.fillOpacity = '0.2';
@@ -78,7 +76,13 @@ export function setupGratings({ getRows }) {
     context.putImageData(pixels, 0, 0);
     plot.setAttribute('aria-label', `Grating layout: ${count} squares, ${side} µm square view`);
   }
-  return { render, bounds: viewport.bounds,
+  // Export can run before the recenter animation finishes after a radius edit.
+  // Use the final center when the whole layout fits, preserving zoomed crops.
+  function exportBounds() {
+    const view = viewport.bounds();
+    return { ...view, ...centerIfFits(geometry(), view.width) };
+  }
+  return { render, exportBounds,
     capture: () => ({ viewport: viewport.capture() }),
     restore: saved => {
       viewport.restore(saved?.viewport);
