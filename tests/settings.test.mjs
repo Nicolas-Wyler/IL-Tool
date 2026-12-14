@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { serializeSettings, parseSettings, projectFingerprint, projectFilename } from '../dist/settings.js';
+import { serializeSettings, parseSettings, polarizationSettings, projectFingerprint, projectFilename } from '../dist/settings.js';
 const state = {
   schemaVersion: 3, autoFramingVersion: 1, paletteVersion: 1, presetVersion: '2026-10-22-unified-screenshot',
   editMode: 'pitch', wavelength: '13.51234567890123', workingDistance: '2000', gratingWidth: '80',
@@ -74,9 +74,25 @@ assert.deepEqual(parseSettings(serializeSettings(vector)), vector);
 assert.equal(projectFingerprint(broadband), projectFingerprint({ ...broadband, incidentPolarization: 'vertical',
   fieldComponent: 'y', combineReal: false, rows: broadband.rows.map(r => ({ ...r, efficiencyTE: r.efficiency })) }));
 assert.notEqual(projectFingerprint(vector), projectFingerprint({ ...vector, incidentPolarization: 'vertical' }));
-for (const incidentPolarization of ['vertical', 'horizontal', 'diagonal', 'diagonal-minus', 'circular']) {
-  const saved = { ...vector, incidentPolarization };
+for (const [mode, polarizationAngle, ellipticity] of [
+  [undefined, '90', '0'], ['vertical', '90', '0'], ['horizontal', '0', '0'],
+  ['diagonal', '45', '0'], ['diagonal-minus', '-45', '0'], ['circular', '0', '1']
+]) {
+  const saved = mode === undefined ? broadband : { ...vector, incidentPolarization: mode };
   assert.deepEqual(parseSettings(serializeSettings(saved)), saved);
+  const migrated = polarizationSettings(saved);
+  assert.deepEqual(migrated, { incidentPolarization: 'custom', polarizationAngle, ellipticity });
+  assert.equal(projectFingerprint({ ...saved, ...migrated }), projectFingerprint(saved));
+}
+const polarization = { incidentPolarization: 'custom', polarizationAngle: '90*var', ellipticity: '2*var-1' };
+const custom = { ...vector, ...polarization };
+assert.deepEqual(parseSettings(serializeSettings(custom)), custom);
+assert.deepEqual(polarizationSettings(custom), polarization);
+for (const key of ['polarizationAngle', 'ellipticity']) {
+  assert.notEqual(projectFingerprint(custom), projectFingerprint({ ...custom, [key]: '0' }));
+  for (const bad of [0, false, null, ['0'], 'bad+var']) {
+    assert.throws(() => serializeSettings({ ...custom, [key]: bad }), /Invalid IL Tool/);
+  }
 }
 for (const bad of [{ fieldComponent: 'combined' }, { incidentPolarization: 'unknown' }, { incidentPolarization: ['vertical'] }, { combineReal: 1 }, { normalizeBrightness: 'yes' },
   { rows: vector.rows.map(r => ({ ...r, efficiencyTE: 'bad' })) }]) {

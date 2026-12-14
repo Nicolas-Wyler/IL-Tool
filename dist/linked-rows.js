@@ -1,4 +1,4 @@
-import { incidentFields, wrapDegrees } from './field.js';
+import { incidentJones, wrapDegrees } from './field.js';
 import { normalizeWaveState } from './persistence.js';
 import { normalizeGratingState } from './gratings.js';
 
@@ -127,14 +127,14 @@ export function gratingAzimuth(row) {
 // The azimuth is the grating normal in the mask plane, perpendicular to
 // its grooves. For normal incidence the signed TM projection is along this
 // normal and the TE projection is along the grooves. Keep both signs.
-export function waveFromRow(row, wavelength, incident = 'vertical') {
+export function waveFromRow(row, wavelength, incident = 'vertical', angleDeg = 90, ellipticity = 0) {
   const azimuth = Number(row.azimuth), theta = Number(row.theta);
   const alpha = wrapDegrees(azimuth) * Math.PI / 180;
   // Eliminate spurious components and arbitrary phases on the principal axes.
   const clean = x => Math.abs(x) < 1e-15 ? 0 : x;
   const ux = clean(Math.cos(alpha)), uy = clean(Math.sin(alpha));
   // Rotate both parts of the Jones vector into the grating's local axes.
-  const { x, y } = incidentFields[incident];
+  const { x, y } = incidentJones(incident, angleDeg, ellipticity);
   const tmScale = Math.sqrt(Number(row.efficiency)), teScale = Math.sqrt(Number(row.efficiencyTE ?? row.efficiency));
   const tm = tmScale * clean(ux * x[0] + uy * y[0]);
   const tmImag = tmScale * clean(ux * x[1] + uy * y[1]);

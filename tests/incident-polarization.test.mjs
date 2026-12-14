@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { incidentJones, validIncident } from '../dist/field.js';
 import { waveFromRow } from '../dist/linked-rows.js';
 import { spectrumFor, fillSnapshot, fillExposure, fillRealSquared, sourcePhases } from '../dist/spectrum.js';
 
@@ -26,11 +27,12 @@ function linear(rows, l, gap, axis, incident) {
   return { re, im };
 }
 
-function check(rows, incident, spread, gap) {
-  const circular = incident === 'circular', sign = incident === 'diagonal-minus' ? -1 : 1;
-  const waves = rows.map(r => waveFromRow(r, lambda, incident));
+function check(rows, spread, gap, angle, epsilon) {
+  const cos = Math.cos(angle * rad), sin = Math.sin(angle * rad);
+  const waves = rows.map(r => waveFromRow(r, lambda, 'custom', angle, epsilon));
   rows.forEach((r, i) => {
-    const tmFraction = circular ? .5 : Math.cos((r.azimuth - 45 * sign) * rad) ** 2;
+    const relative = (r.azimuth - angle) * rad;
+    const tmFraction = (Math.cos(relative) ** 2 + (epsilon * Math.sin(relative)) ** 2) / (1 + epsilon ** 2);
     const power = tmFraction * r.efficiency + (1 - tmFraction) * r.efficiencyTE;
     near(waves[i].efficiency, power);
     near(waves[i].amplitude, Math.sqrt(power));
@@ -47,9 +49,12 @@ function check(rows, incident, spread, gap) {
       const h = linear(rows, l, gap, axis, 'horizontal'), v = linear(rows, l, gap, axis, 'vertical');
       const p = phases[j] - 2 * Math.PI * c * time / (l * 1e-9);
       for (let i = 0; i < re.length; i++) {
-        // D = (H ± V)/√2, C = (H + iV)/√2 under exp(−iωt).
-        const x = (h.re[i] + (circular ? -v.im[i] : sign * v.re[i])) * Math.sqrt(weight / 2);
-        const y = (h.im[i] + (circular ? v.re[i] : sign * v.im[i])) * Math.sqrt(weight / 2);
+        // Construct the primary and secondary fields from two linear solves,
+        // then add the secondary with complex amplitude ratio iε.
+        const ur = cos * h.re[i] + sin * v.re[i], ui = cos * h.im[i] + sin * v.im[i];
+        const vr = cos * v.re[i] - sin * h.re[i], vi = cos * v.im[i] - sin * h.im[i];
+        const scale = Math.sqrt(weight / (1 + epsilon ** 2));
+        const x = (ur - epsilon * vi) * scale, y = (ui + epsilon * vr) * scale;
         intensity[i] += x * x + y * y;
         re[i] += x * Math.cos(p) - y * Math.sin(p);
         im[i] += x * Math.sin(p) + y * Math.cos(p);
@@ -65,18 +70,40 @@ function check(rows, incident, spread, gap) {
   instant.forEach((value, i) => near(value, realSquared[i]));
 }
 
-for (const incident of ['diagonal', 'diagonal-minus', 'circular']) {
-  check(mixed, incident, 0, 7);
-  check(mixed, incident, 4, 7);
-  // For circular input the TM field here comes entirely from the imaginary part.
-  check([row(32, 90, 0, 1, 0), row(-32, 90, 38, 1, 0)], incident, 8, 0);
+assert.deepEqual(incidentJones(), incidentJones('vertical'));
+assert.ok(validIncident('custom') && !validIncident('linear') && !validIncident('toString'));
+for (const [mode, angle, epsilon] of [['vertical', 90, 0], ['horizontal', 0, 0], ['diagonal', 45, 0],
+  ['diagonal-minus', -45, 0], ['circular', 0, 1]]) {
+  assert.ok(validIncident(mode));
+  assert.deepEqual(incidentJones('custom', angle, epsilon), incidentJones(mode));
+  for (const r of mixed) assert.deepEqual(waveFromRow(r, lambda, 'custom', angle, epsilon), waveFromRow(r, lambda, mode));
 }
-console.log('Passed: diagonal and circular efficiencies, monochromatic and broadband complex fields, exposure and real field power.');
+assert.deepEqual(incidentJones('custom', 180), { x: [-1, 0], y: [0, 0] });
+assert.deepEqual(incidentJones('custom', -450), { x: [0, 0], y: [-1, 0] });
+assert.deepEqual(incidentJones('custom', 0, -1), { x: [Math.SQRT1_2, 0], y: [0, -Math.SQRT1_2] });
+// Rotating circular input adds the global phase −εα, including its sign.
+for (const epsilon of [-1, 1]) {
+  for (const angle of [-172, 13.8, 90, 180, 291]) {
+    const { x, y } = incidentJones('custom', angle, epsilon);
+    const phase = -epsilon * angle * rad;
+    near(x[0], Math.cos(phase) / Math.SQRT2);
+    near(x[1], Math.sin(phase) / Math.SQRT2);
+    near(y[0], -epsilon * x[1]);
+    near(y[1], epsilon * x[0]);
+  }
+}
+for (const args of [[45, 0], [-45, 0], [28.73, .37], [-157.25, -.86],
+  [180, 0], [0, 1], [0, -1], [47, 1], [-400, -.63]]) {
+  const { x, y } = incidentJones('custom', ...args);
+  near(Math.hypot(...x, ...y), 1);
+  check(mixed, 0, 7, ...args);
+  check(mixed, 4, 7, ...args);
+  check([row(32, 90, 0, 1, 0), row(-32, 90, 38, 1, 0)], 8, 0, ...args);
+}
 
-// Incoherent, equal-power mixtures give the same exposure in either basis.
-// The intensities of the individual diagonal states can be very different.
-function intensityMap(rows, incident, spread) {
-  const waves = rows.map(r => waveFromRow(r, lambda, incident));
+// Equal incoherent mixtures of orthogonal incident states agree in every basis.
+function intensityMap(rows, incident, spread, ...args) {
+  const waves = rows.map(r => waveFromRow(r, lambda, incident, ...args));
   const values = buffer(), gap = 7;
   fillExposure(values, buffer(), width, height, bounds, waves, gap, spectrumFor(waves, lambda, spread, 23, gap));
   return values;
@@ -88,6 +115,20 @@ for (const spread of [0, 4]) {
   }
   const [h, v, plus, minus, circular] = ['horizontal', 'vertical', 'diagonal', 'diagonal-minus', 'circular']
     .map(mode => intensityMap(mixed, mode, spread));
-  h.forEach((value, i) => near((value + v[i]) / 2, (plus[i] + minus[i]) / 2));
-  assert.ok(circular.some((value, i) => Math.abs(value - (h[i] + v[i]) / 2) > 1e-4));
+  const right = intensityMap(mixed, 'custom', spread, 0, -1);
+  intensityMap(mixed, 'custom', spread, 51.5, 1).forEach((value, i) => near(value, circular[i]));
+  intensityMap(mixed, 'custom', spread, 51.5, -1).forEach((value, i) => near(value, right[i]));
+  const u = intensityMap(mixed, 'custom', spread, 27.3, .67);
+  const w = intensityMap(mixed, 'custom', spread, 117.3, -.67);
+  for (const args of [[-45, 0], [135, 0], [315, 0]]) {
+    intensityMap(polarizer, 'custom', spread, ...args).forEach(value => assert.equal(value, 0));
+  }
+  h.forEach((value, i) => {
+    const mean = (value + v[i]) / 2;
+    near(mean, (plus[i] + minus[i]) / 2);
+    near(mean, (u[i] + w[i]) / 2);
+    near(mean, (circular[i] + right[i]) / 2);
+  });
+  assert.ok(circular.some((value, i) => Math.abs(value - right[i]) > 1e-4));
 }
+console.log('Passed: custom Jones vectors, exact preset migration, broadband fields, dark states and incoherent basis invariance.');

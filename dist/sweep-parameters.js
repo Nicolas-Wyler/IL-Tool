@@ -3,7 +3,7 @@ import { conflictPairs, inRange, resolveProject, rowNames } from './parameter-in
 import { reconcileRow } from './linked-rows.js';
 
 const masters = ['wavelength', 'workingDistance', 'gratingWidth', 'spreadPercent'];
-const labels = { workingDistance: 'gap', gratingWidth: 'grating width', spreadPercent: 'spread',
+const labels = { polarizationAngle: 'polarization angle', workingDistance: 'gap', gratingWidth: 'grating width', spreadPercent: 'spread',
   efficiency: 'TM efficiency', efficiencyTE: 'TE efficiency', theta: 'angle' };
 
 function rowMode(raw, fallback, value) {
@@ -41,6 +41,10 @@ export function createSweepResolver(snapshot) {
       }
     }
     for (const name of masters) validate(project, name);
+    if (project.incidentPolarization === 'custom') {
+      validate(project, 'polarizationAngle');
+      validate(project, 'ellipticity');
+    }
     project.rows = project.rows.map((row, i) => {
       const { mode, variables, previous, conflict } = links[i];
       const prefix = `Row ${i + 1}: `;

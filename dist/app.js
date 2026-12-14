@@ -4,7 +4,7 @@ import { colorAt, makePalette, needsPaletteRepair, validColor } from './palette.
 import { setupTableLayout } from './table-layout.js';
 import { setupExport } from './exports.js';
 import { setupPreferences, DEFAULT_RESOLUTION, validResolution, DEFAULT_SAMPLES, validSamples, DEFAULT_PHASE_SEED, validPhaseSeed, DEFAULT_POSITIONS, validPositions } from './preferences.js';
-import { setupFileControls } from './settings.js';
+import { setupFileControls, polarizationSettings } from './settings.js';
 import { numberText, numberValue, setNumber, formatNumbers, setupNumbers, setVariable, expressionValue } from './numbers.js';
 import { createHistory, parameterSnapshot } from './history.js';
 import { interferenceWidth } from './framing.js';
@@ -15,7 +15,7 @@ import { pathLengthUm } from './grating-geometry.js';
 import { setupGratings } from './gratings.js';
 import { setupUpdates } from './updates.js';
 import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhases, fillRealSquared } from './spectrum.js';
-import { LIGHT_SPEED, validIncident, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
+import { LIGHT_SPEED, incidentJones, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
 
 import { reconcileRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
 
@@ -40,7 +40,32 @@ const modeSwitch = document.querySelector('#edit-mode');
 const view = document.querySelector('#view');
 const component = document.querySelector('#field-component');
 const normalize = document.querySelector('#normalize');
-const incident = document.querySelector('#incident-polarization');
+const angle = document.querySelector('#polarization-angle');
+const ellipticity = document.querySelector('#ellipticity');
+const polarizationInputs = [angle, ellipticity];
+const sketch = document.querySelector('#polarization-sketch');
+
+function drawPolarization() {
+  const degrees = numberValue(angle), ratio = numberValue(ellipticity);
+  const valid = Number.isFinite(degrees) && Math.abs(ratio) <= 1;
+  sketch.style.visibility = valid ? '' : 'hidden';
+  if (!valid) return;
+  // SVG y points down. At the top of the ellipse a positive ε moves left.
+  const minor = 18 * Math.abs(ratio);
+  const shape = minor ? `M18 0 A18 ${minor} 0 1 0 -18 0 A18 ${minor} 0 1 0 18 0 Z` : 'M-18 0 H17';
+  sketch.querySelector('g').setAttribute('transform', `rotate(${-degrees % 360})`);
+  sketch.querySelector('.trace').setAttribute('d', shape);
+  sketch.querySelector('.tip').setAttribute('transform', minor
+    ? `translate(0 ${-minor}) scale(${-Math.sign(ratio)} 1)` : 'translate(14 0)');
+}
+function incidentAxis() {
+  const { x, y } = incidentJones('custom', numberValue(angle), numberValue(ellipticity));
+  return Math.hypot(...y) > Math.hypot(...x) + 1e-14 ? 'y' : 'x';
+}
+function currentWaves(rows, wavelength) {
+  const degrees = numberValue(angle), ratio = numberValue(ellipticity);
+  return rows.map(row => waveFromRow(row, wavelength, 'custom', degrees, ratio));
+}
 const combinedOption = component.querySelector('[value="combined"]');
 let fieldComponent = 'y', combineReal = false;
 function refreshComponent() {
@@ -214,7 +239,8 @@ function syncRow(row, event, variables) {
 function syncRows(event) {
   const input = event?.target;
   startPreview(input);
-  const { valid, variables, blockedRows } = inspectParameters(form, editMode, event);
+  const { valid, variables, blockedRows } = inspectParameters(form, editMode, event, polarizationInputs);
+  drawPolarization();
   validInputs = valid;
   modeSwitch.setAttribute('aria-checked', String(editMode === 'pitch'));
   if (input === slider) {
@@ -269,7 +295,7 @@ function showSpectrum(spectrum) {
 function readParameters() {
   const rows = evaluatedRows();
   const wavelength = numberValue(wavelengthInput), gap = numberValue(workingDistance);
-  const waves = rows.map(row => waveFromRow(row, wavelength, incident.value));
+  const waves = currentWaves(rows, wavelength);
   const resolved = validInputs && rows.every(row => rowNames.every(name => name === 'pitch' && row.theta !== '' && Number(row.theta) === 0
     || row[name] !== '' && Number.isFinite(Number(row[name]))));
   const spread = numberValue(spreadInput);
@@ -278,7 +304,8 @@ function readParameters() {
   coherenceOutput.value = Number.isNaN(length) || spectrum?.error ? '—'
     : length === Infinity ? '∞' : `${Number(length.toPrecision(7))} nm`;
   if (spectrum?.error) spreadInput.setAttribute('aria-invalid', 'true');
-  showSpectrum(spectrum);
+  showSpectrum(ellipticity.hasAttribute('aria-invalid') ? { error: 'Enter a signed ellipticity from −1 to +1 in Settings.' }
+    : angle.hasAttribute('aria-invalid') ? { error: 'Check the major-axis angle in Settings.' } : spectrum);
   const valid = resolved && !spectrum.error;
   refreshComponent();
   play.disabled = !valid || rows.length === 0 || view.value === 'intensity';
@@ -444,10 +471,14 @@ component.addEventListener('change', () => {
   if (component.value !== 'combined') fieldComponent = component.value;
   if (readParameters()) render();
 });
-incident.addEventListener('change', () => {
-  fieldComponent = incident.value === 'vertical' ? 'y' : 'x';
-  update();
-});
+for (const field of polarizationInputs) {
+  field.addEventListener('input', () => update());
+  field.addEventListener('change', () => {
+    if (!polarizationInputs.some(input => input.hasAttribute('aria-invalid'))) fieldComponent = incidentAxis();
+    update();
+  });
+  field.addEventListener('keydown', event => { if (event.key === 'Enter') field.blur(); });
+}
 document.addEventListener('visibilitychange', () => { lastFrame = null; });
 function syncSelection() {
   for (const row of waveList.children) {
@@ -456,7 +487,7 @@ function syncSelection() {
   }
 }
 fieldViewport = setupViewport(document.querySelector('.field-surface'), {
-  getWidth: () => interferenceWidth(evaluatedRows().map(row => waveFromRow(row, numberValue(wavelengthInput), incident.value)), numberValue(wavelengthInput)), elasticZoom: true, unit: 'nm', render
+  getWidth: () => interferenceWidth(currentWaves(evaluatedRows(), numberValue(wavelengthInput)), numberValue(wavelengthInput)), elasticZoom: true, unit: 'nm', render
 });
 table = setupTable(document.querySelector('#wave-table'), {
   rowValues: captureRow,
@@ -486,7 +517,8 @@ const state = {
       .flatMap((field, i) => field.hasAttribute('aria-invalid') ? [i] : []) }),
     wavelength: numberText(wavelengthInput), spreadPercent: numberText(spreadInput), wavelengthSamples: sampleCount, phaseSeed,
     workingDistance: numberText(workingDistance), gratingWidth: numberText(gratingWidth),
-    incidentPolarization: incident.value, fieldComponent, combineReal, normalizeBrightness: normalize.checked,
+    incidentPolarization: 'custom', polarizationAngle: numberText(angle), ellipticity: numberText(ellipticity),
+    fieldComponent, combineReal, normalizeBrightness: normalize.checked,
     view: view.value, fieldViewport: fieldViewport.capture(),
     layoutViewport: gratings.capture().viewport,
     timeSeconds, playbackSpeed, running, exportResolution, sweepPositions, projectName: projectName.value,
@@ -496,11 +528,13 @@ const state = {
     saved = normalizeLinkedState(saved);
     if (!saved) return;
     stop();
-    incident.value = validIncident(saved.incidentPolarization) ? saved.incidentPolarization : 'vertical';
+    const polarization = polarizationSettings(saved);
+    setSlider(saved.varValue ?? .5);
+    setNumber(angle, polarization.polarizationAngle);
+    setNumber(ellipticity, polarization.ellipticity);
     combineReal = saved.combineReal === true;
     normalize.checked = saved.normalizeBrightness === true;
-    fieldComponent = ['x', 'y', 'z'].includes(saved.fieldComponent) ? saved.fieldComponent : incident.value === 'vertical' ? 'y' : 'x';
-    setSlider(saved.varValue ?? .5);
+    fieldComponent = ['x', 'y', 'z'].includes(saved.fieldComponent) ? saved.fieldComponent : incidentAxis();
     setNumber(wavelengthInput, saved.wavelength ?? '3.1');
     setNumber(spreadInput, saved.spreadPercent ?? '0');
     sampleCount = validSamples(saved.wavelengthSamples) ? saved.wavelengthSamples : DEFAULT_SAMPLES;

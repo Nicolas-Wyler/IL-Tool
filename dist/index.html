@@ -98,13 +98,20 @@
     <div class="settings-heading"><h1 id="settings-name">IL Tool</h1><p id="app-version"></p></div>
     <p>© 2026 Nicolas Wyler</p>
     <label for="settings-project-name">Project name<input id="settings-project-name" type="text" value="Untitled" autocomplete="off"></label>
-    <label for="incident-polarization">Incident polarization<select id="incident-polarization">
-      <option value="vertical">Vertical (y)</option>
-      <option value="horizontal">Horizontal (x)</option>
-      <option value="diagonal">Diagonal (+45°)</option>
-      <option value="diagonal-minus">Diagonal (−45°)</option>
-      <option value="circular" title="Equal x and y amplitudes, with a +90° phase on y for exp(−iωt)">Circular</option>
-    </select></label>
+    <div class="polarization-controls" role="group" aria-label="Incident polarization">
+      <label for="polarization-angle" title="Polarization angle from +x toward +y. Horizontal is 0°, vertical is 90°.">Major-axis angle (°)
+        <input id="polarization-angle" name="polarizationAngle" type="text" inputmode="text" data-parameter spellcheck="false" autocapitalize="off" autocomplete="off" value="90" required>
+      </label>
+      <label for="ellipticity" title="Signed minor/major amplitude ratio. 0 is linear, +1 left circular, −1 right circular, looking toward the source.">Signed ellipticity
+        <input id="ellipticity" name="ellipticity" type="text" inputmode="text" data-parameter spellcheck="false" autocapitalize="off" autocomplete="off" value="0" required>
+      </label>
+      <svg id="polarization-sketch" viewBox="-25 -25 50 50" aria-hidden="true">
+        <g>
+          <path class="trace" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          <path class="tip" fill="currentColor" d="M5 0 -4.5 -4.5 -3 0 -4.5 4.5Z"/>
+        </g>
+      </svg>
+    </div>
     <label for="wavelength-samples" title="Samples across the central sinc² lobe. One uses the central wavelength.">Wavelength samples<input id="wavelength-samples" type="number" inputmode="numeric" value="257" min="1" max="10001" step="1" required></label>
     <label for="phase-seed" title="Sets the random starting phases shared by the three animated views.">Spectral phase seed<input id="phase-seed" type="number" inputmode="numeric" value="35" min="0" max="4294967295" step="1" required></label>
     <label for="export-resolution">Export resolution (px)<input id="export-resolution" type="number" inputmode="numeric" value="640" min="1" max="4096" step="1" required></label>

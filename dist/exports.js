@@ -2,7 +2,7 @@ import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhase
 import { createSweepResolver, positionProject } from './sweep-parameters.js';
 import { interferenceWidth, maskBounds, maskWidth, maskViewCenter } from './framing.js';
 import { resolveProject, rowNames } from './parameter-inputs.js';
-import { incidentFields, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
+import { incidentJones, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
 import { waveFromRow, gratingAzimuth } from './linked-rows.js';
 import { pathLengthUm, rowGeometry } from './grating-geometry.js';
 import { scaleLength, scaleLabel } from './viewport.js';
@@ -88,7 +88,8 @@ async function pngWithOverlays(canvas, overlays, resolution) {
 
 function makeFrame(snapshot, evaluated, field, mask) {
   const lambda = Number(evaluated.wavelength), gap = Number(evaluated.workingDistance);
-  const waves = evaluated.rows.map(row => waveFromRow(row, lambda, snapshot.incidentPolarization));
+  const waves = evaluated.rows.map(row => waveFromRow(row, lambda, snapshot.incidentPolarization,
+    Number(evaluated.polarizationAngle), Number(evaluated.ellipticity)));
   const spectrum = spectrumFor(waves, lambda, Number(evaluated.spreadPercent), snapshot.wavelengthSamples, gap);
   if (spectrum.error) throw new Error(spectrum.error);
   if (!field) {
@@ -152,16 +153,18 @@ async function writeFrame(writer, folder, frame, buffers, signal) {
   files.push({ name: 'coordinates.csv', data: 'pixel,x_nm,y_nm\n' + Array.from({ length: resolution }, (_, i) =>
     `${i},${field.x + ((i + .5) / resolution - .5) * field.width},${field.y + (.5 - (i + .5) / resolution) * field.width}`).join('\n') + '\n' });
   const { projectSavedFingerprint, ...settings } = snapshot;
+  const polarizationAngleDeg = Number(evaluated.polarizationAngle), ellipticity = Number(evaluated.ellipticity);
   files.push({ name: 'metadata.json', data: JSON.stringify({ settings, fieldBoundsNm: field, maskBoundsUm: mask,
-    evaluated: { wavelengthNm: Number(evaluated.wavelength), gapUm: gap, gratingWidthUm: Number(evaluated.gratingWidth),
+    evaluated: { polarizationAngleDeg, ellipticity, wavelengthNm: Number(evaluated.wavelength), gapUm: gap, gratingWidthUm: Number(evaluated.gratingWidth),
       spreadPercent: Number(evaluated.spreadPercent), rows: evaluated.rows.map(row => Object.fromEntries(
         rowNames.map(key => [key, row[key] === '' ? null : Number(row[key])]))) },
     exposure: { ...exposure, source: 'raw intensity.csv', contrastDefinition: '(max − min) / (max + min)' },
     polarization: {
       incident: snapshot.incidentPolarization, component, axes: 'x right, y up, z from mask to wafer',
       efficiency: 'efficiency = TM, efficiencyTE = TE, fractions of the corresponding input power, fixed across the band',
-      incidentJones: incidentFields[snapshot.incidentPolarization],
-      convention: 'each coordinate is [real, imaginary] with exp(−iωt), unit input power',
+      polarizationAngleDeg, ellipticity,
+      incidentJones: incidentJones(snapshot.incidentPolarization, polarizationAngleDeg, ellipticity),
+      convention: 'each coordinate is [real, imaginary] with exp(−iωt), unit input power. Major-axis angle from +x toward +y. Ellipticity is the signed minor/major amplitude ratio. Facing the source, +1 turns counterclockwise (L) and −1 clockwise (R).',
       phase: 'common row phase added to the incident projections, no extra retardance or polarization conversion',
       intensity: 'sum of |Ex|² + |Ey|² + |Ez|² weighted over wavelengths',
       fieldFiles: 'complex and phase use the selected component. The other axes have suffixed real and imaginary CSVs.',
@@ -218,7 +221,8 @@ async function writeSweep(writer, snapshot, buffers, progress, signal) {
   const perRow = ['theta_deg', 'phase_deg', 'pitch_nm', 'eta_TM', 'eta_TE', 'azimuth_deg', 'radius_um', 'path_um'];
   const headers = ['step', 'var', 'folder', 'status', 'intensity_min', 'intensity_max', 'contrast',
     'wavelength_nm', 'spread_percent', 'gap_um', 'grating_width_um', 'field_width_nm',
-    ...snapshot.rows.flatMap((_, i) => perRow.map(name => 'row' + (i + 1) + '_' + name))];
+    ...snapshot.rows.flatMap((_, i) => perRow.map(name => 'row' + (i + 1) + '_' + name)),
+    'incident_polarization', 'polarization_angle_deg', 'ellipticity'];
   const records = [headers.join(',')];
   let invalid = 0;
   for (let i = 0; i < count; i++) {
@@ -245,7 +249,8 @@ async function writeSweep(writer, snapshot, buffers, progress, signal) {
     const p = frame.evaluated;
     records.push([i + 1, position, folder, 'ok', stats.min, stats.max, stats.contrast,
       p.wavelength, p.spreadPercent, p.workingDistance, p.gratingWidth, frame.field.width,
-      ...p.rows.flatMap(row => [...rowNames.map(key => row[key]), pathLengthUm(Number(p.workingDistance), Number(row.radius))])].join(','));
+      ...p.rows.flatMap(row => [...rowNames.map(key => row[key]), pathLengthUm(Number(p.workingDistance), Number(row.radius))]),
+      p.incidentPolarization, p.polarizationAngle, p.ellipticity].join(','));
   }
   await writer.add('sweep.csv', records.join('\n') + '\n');
   return invalid;
