@@ -301,14 +301,20 @@ body.fits-viewport { overflow-y: hidden; }
 .settings-footer .github-link { margin: 0; }
 .minimal-dialog label { margin-top: 16px; }
 #app-settings { width: min(356px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; }
-.polarization-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 52px; align-items: end; gap: 12px; }
-#polarization-sketch { width: 100%; align-self: center; margin-top: 16px; color: #a9c4ff; }
+.polarization-controls {
+  --input-height: 39px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) var(--input-height);
+  align-items: end;
+  gap: 12px;
+}
+#polarization-sketch { width: 100%; height: var(--input-height); color: white; }
 @media (max-width: 375px) {
   #app-settings { padding: 18px 14px; }
-  .polarization-controls { grid-template-columns: repeat(2, minmax(0, 1fr)) 42px; gap: 8px; }
+  .polarization-controls { gap: 8px; }
   .polarization-controls label { font-size: 11px; }
 }
-.polarization-controls input { display: block; height: 39px; margin-top: 7px; padding: 9px; background-color: #1a1c22; }
+.polarization-controls input { display: block; height: var(--input-height); margin-top: 7px; padding: 9px; background-color: #1a1c22; }
 .polarization-controls input[data-variable] { color: #a9c4ff; }
 .polarization-controls input[aria-invalid=true] { color: #ffb4b4; border-color: #f48484; }
 #reset-program { display: block; margin: 0; background: #1a1c22; color: #e6e8ed; }
