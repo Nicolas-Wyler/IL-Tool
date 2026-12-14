@@ -57,7 +57,7 @@ When spread is positive, `spectrum.csv` records each wavelength, power weight an
 
 ### Sweeping a parameter
 
-Enter `360*var` in one initial phase cell to sweep a full cycle. The shared slider runs from 0 to 1. Optical inputs accept numbers, `var`, the operators `+`, `-`, `*`, `/`, and nested parentheses. For example, `360*(var-0.5)` sweeps phase from −180° to 180°. Use `*` for multiplication. Blue values use the slider. Select a cell to see or edit its expression.
+Enter `360*var` in one initial phase cell to sweep a full cycle. The shared slider runs from 0 to 1. Optical inputs accept decimal or scientific notation (for example `1.5e-3`), `var`, the operators `+`, `-`, `*`, `/`, and nested parentheses. For example, `360*(var-0.5)` sweeps phase from −180° to 180°. Use `*` for multiplication. Blue values use the slider. Select a cell to see or edit its expression.
 
 Different gratings and independent inputs can use the same slider. A grating cannot use `var` in both phase and distance, or in a quantity and a parameter that determines it. Invalid entries turn red and both plots stay blank until every input is valid. Fields that do not depend on the invalid entry continue to update. Projects preserve expressions and the slider position. Plots and CSV exports use the evaluated values.
 

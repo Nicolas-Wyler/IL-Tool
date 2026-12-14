@@ -25,7 +25,7 @@ const waveList = document.querySelector('#waves');
 const waveTemplate = waveList.firstElementChild.cloneNode(true);
 const wavelengthInput = document.querySelector('#wavelength');
 const spreadInput = document.querySelector('#delta-wavelength');
-const coherenceInput = document.querySelector('#coherence-length');
+const coherenceOutput = document.querySelector('#coherence-length');
 const spectrumStatus = document.querySelector('#spectrum-status');
 const contrast = document.querySelector('#contrast');
 function showContrast(stats) {
@@ -275,7 +275,8 @@ function readParameters() {
   const spread = numberValue(spreadInput);
   const spectrum = resolved && spectrumFor(waves, wavelength, spread, sampleCount, gap);
   const length = coherenceLengthNm(wavelength, spread);
-  coherenceInput.value = Number.isNaN(length) || spectrum?.error ? '' : length === Infinity ? '∞' : String(Number(length.toPrecision(7)));
+  coherenceOutput.value = Number.isNaN(length) || spectrum?.error ? '—'
+    : length === Infinity ? '∞' : `${Number(length.toPrecision(7))} nm`;
   if (spectrum?.error) spreadInput.setAttribute('aria-invalid', 'true');
   showSpectrum(spectrum);
   const valid = resolved && !spectrum.error;

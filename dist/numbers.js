@@ -25,6 +25,8 @@ export function numberValue(input) { return expressionValue(numberText(input)).v
 
 export function formatNumber(value, digits = 2) {
   if (String(value).trim() === '' || !Number.isFinite(Number(value))) return '';
+  // Preserve an explicitly entered exponent and its significant digits.
+  if (typeof value === 'string' && /[eE]/.test(value)) return value.trim();
   const number = Number(value);
   const formatted = number !== 0 && (Math.abs(number) < .5 * 10 ** -digits || Math.abs(number) >= 1e21)
     ? number.toExponential(digits) : (Object.is(number, -0) ? 0 : number).toFixed(digits);
@@ -37,8 +39,10 @@ export function setNumber(input, value) {
   input.dataset.rawValue = raw;
   const result = expressionValue(raw);
   const editing = document.activeElement === input && !input.readOnly && input.dataset.derived !== 'true';
+  // Expressions still show their evaluated value when the field loses focus.
+  const displayValue = result.text === raw && input.dataset.derived !== 'true' ? raw : result.value;
   input.value = editing || !Number.isFinite(result.value) || input.getAttribute('aria-invalid') === 'true'
-    ? raw : formatNumber(result.value, ['radius', 'pathLength', 'spreadPercent', 'wavelength'].includes(input.name) ? 6 : 2);
+    ? raw : formatNumber(displayValue, ['radius', 'pathLength', 'spreadPercent', 'wavelength'].includes(input.name) ? 6 : 2);
 }
 const fields = 'input[data-parameter], input[type="number"]';
 export function formatNumbers(root = document) {
