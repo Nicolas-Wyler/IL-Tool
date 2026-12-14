@@ -14,13 +14,25 @@ Changing a row’s pitch or diffraction angle recalculates both values for that 
 
 ### Polarization
 
-**Settings → Incident polarization** sets the incoming electric field to vertical (y, default) or horizontal (x). The plot uses x to the right and y up. The z axis points from the mask to the wafer.
+**Settings → Incident polarization** sets the incoming electric field. The plot uses x to the right and y up. The z axis points from the mask to the wafer. All options have equal incident power.
+
+| Setting | Incident field (x, y) |
+| --- | --- |
+| Vertical (default) | (0, 1) |
+| Horizontal | (1, 0) |
+| Diagonal (+45°) | (1, 1) / √2 |
+| Diagonal (−45°) | (1, −1) / √2 |
+| Circular | (1, i) / √2 |
+
+The two diagonals are perpendicular linear polarizations. At a grating with its TM direction at +45°, the +45° setting is entirely TM and the −45° setting is entirely TE. At 0° and 90°, both diagonals split the incident power equally between TM and TE.
+
+Circular has a fixed +90° phase on y with the convention exp(−iωt). It gives equal incident TM and TE power at every grating angle. For an unpolarized exposure, average two equal-power orthogonal inputs **after** computing the intensity. Use the mean of the horizontal and vertical intensity maps, or of the two diagonal maps, on the same physical grid. Compute contrast from that mean image.
 
 Each row has two inputs under **Efficiency**, labeled **TM** and **TE**. Both accept fractions from 0 to 1, including formulas. Older projects copy their original efficiency into both cells. Their patterns may change because the calculation now accounts for field direction.
 
 At normal incidence each grating defines its own TM and TE directions. TE is parallel to the grooves. The incident TM component points across them. For vertical illumination, the input power fractions for an azimuth α are sin²α for TM and cos²α for TE. Horizontal illumination swaps these fractions. A 45° grating receives half of each before diffraction losses. The layout weights each footprint by the sum of these fractions multiplied by their respective efficiencies.
 
-The solver keeps the signs of the incident projections. It multiplies each by the square root of its efficiency, following the original relative field convention. The two contributions share the row's initial phase. The model assumes no conversion between TE and TM and no extra phase shift between them. At each wavelength the outgoing TE direction stays along the grooves and the TM direction tilts so that the electric field is perpendicular to the propagation direction. The solver adds the fields in common x, y and z coordinates. TE from one grating can interfere with TM from another when their electric fields overlap.
+The solver keeps the complex phases of the incident projections. It multiplies each by the square root of its efficiency, following the original relative field convention. The row's initial phase adds equally to both projections. The model assumes no conversion between TE and TM and no extra phase shift between them. At each wavelength the outgoing TE direction stays along the grooves and the TM direction tilts so that the electric field is perpendicular to the propagation direction. The solver adds the fields in common x, y and z coordinates. TE from one grating can interfere with TM from another when their electric fields overlap.
 
 | View | Component selector | Display |
 | --- | --- | --- |

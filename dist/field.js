@@ -1,6 +1,17 @@
 export const LIGHT_SPEED = 299792458;
 export const TAU = 2 * Math.PI;
 
+// Unit Jones vectors. Each coordinate is [real, imaginary] for exp(−iωt).
+const h = Math.SQRT1_2;
+export const incidentFields = {
+  vertical: { x: [0, 0], y: [1, 0] },
+  horizontal: { x: [1, 0], y: [0, 0] },
+  diagonal: { x: [h, 0], y: [h, 0] },
+  'diagonal-minus': { x: [h, 0], y: [-h, 0] },
+  circular: { x: [h, 0], y: [0, h] }
+};
+export const validIncident = value => typeof value === 'string' && Object.hasOwn(incidentFields, value);
+
 export function wrapDegrees(value) {
   const wrapped = value % 360;
   return wrapped < 0 ? wrapped + 360 : wrapped;

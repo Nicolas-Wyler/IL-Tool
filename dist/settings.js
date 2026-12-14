@@ -1,3 +1,4 @@
+import { validIncident } from './field.js';
 import { validExpression } from './expressions.js';
 import { readProjectFile } from './project-import.js';
 import { validResolution, validSamples, DEFAULT_SAMPLES, validPhaseSeed, DEFAULT_PHASE_SEED, validPositions, DEFAULT_POSITIONS } from './preferences.js';
@@ -44,7 +45,7 @@ export function parseSettings(text) {
       || s.normalizeBrightness !== undefined && typeof s.normalizeBrightness !== 'boolean'
       || s.combineReal !== undefined && typeof s.combineReal !== 'boolean'
       || s.fieldComponent !== undefined && !['x', 'y', 'z'].includes(s.fieldComponent)
-      || s.incidentPolarization !== undefined && !['vertical', 'horizontal'].includes(s.incidentPolarization)
+      || s.incidentPolarization !== undefined && !validIncident(s.incidentPolarization)
       || s.phaseSeed !== undefined && !validPhaseSeed(s.phaseSeed)
       || s.wavelengthSamples !== undefined && !validSamples(s.wavelengthSamples)
       || s.varValue !== undefined && !(Number.isFinite(s.varValue) && s.varValue >= 0 && s.varValue <= 1)

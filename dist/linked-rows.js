@@ -1,4 +1,4 @@
-import { wrapDegrees } from './field.js';
+import { incidentFields, wrapDegrees } from './field.js';
 import { normalizeWaveState } from './persistence.js';
 import { normalizeGratingState } from './gratings.js';
 
@@ -133,12 +133,18 @@ export function waveFromRow(row, wavelength, incident = 'vertical') {
   // Eliminate spurious components and arbitrary phases on the principal axes.
   const clean = x => Math.abs(x) < 1e-15 ? 0 : x;
   const ux = clean(Math.cos(alpha)), uy = clean(Math.sin(alpha));
-  const te = Math.sqrt(Number(row.efficiencyTE ?? row.efficiency)) * (incident === 'vertical' ? ux : -uy);
-  const tm = Math.sqrt(Number(row.efficiency)) * (incident === 'vertical' ? uy : ux);
-  const efficiency = Math.min(1, te * te + tm * tm);
+  // Rotate both parts of the Jones vector into the grating's local axes.
+  const { x, y } = incidentFields[incident];
+  const tmScale = Math.sqrt(Number(row.efficiency)), teScale = Math.sqrt(Number(row.efficiencyTE ?? row.efficiency));
+  const tm = tmScale * clean(ux * x[0] + uy * y[0]);
+  const tmImag = tmScale * clean(ux * x[1] + uy * y[1]);
+  const te = teScale * clean(ux * y[0] - uy * x[0]);
+  const teImag = teScale * clean(ux * y[1] - uy * x[1]);
+  const tmPower = tm ** 2 + tmImag ** 2, tePower = te ** 2 + teImag ** 2;
+  const efficiency = Math.min(1, tePower + tmPower);
   const amplitude = Math.sqrt(efficiency);
   return { wavelength, theta, phase: Number(row.phase), azimuth, amplitude, efficiency,
-    polarization: { ux, uy, te, tm, signedFrequency: Math.sin(theta * Math.PI / 180) / wavelength } };
+    polarization: { ux, uy, te, tm, teImag, tmImag, tePower, tmPower, signedFrequency: Math.sin(theta * Math.PI / 180) / wavelength } };
 }
 
 export function defaultRows() {
