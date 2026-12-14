@@ -74,20 +74,20 @@ canvas { display: block; width: 100%; aspect-ratio: 1; background: black; }
 #spectrum-status.error { color: #ffb4b4; }
 .master-controls label { width: 132px; max-width: 100%; }
 
-/* Compact spreadsheet tables; only the shared header is visible. */
+/* Compact spreadsheet tables */
 .table-scroll { overflow-x: auto; margin-bottom: 12px; }
 .parameter-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .parameter-table th { font-size: 11px; font-weight: 400; color: #a7aab4; text-align: left; padding: 0 9px 8px; }
-.parameter-table th[rowspan] { vertical-align: bottom; }
-.parameter-table .efficiency-group { text-align: center; padding-bottom: 2px; }
-.parameter-table .efficiency-labels th { text-align: center; }
+.parameter-table .efficiency-group { text-align: center; }
+.parameter-table :is(.efficiency-tm, .efficiency-te) label { display: flex; align-items: center; }
+.parameter-table .efficiency-prefix { flex: none; padding-left: 8px; font-size: 11px; cursor: text; }
 .parameter-table td.efficiency-tm { border-right: 1px dashed #414652; }
 .parameter-table td.efficiency-te { border-left: none; }
-.parameter-table :is(.efficiency-tm, .efficiency-te) input { text-align: center; }
 .parameter-table td { padding: 0; border: 1px solid #383b44; background: #1a1c22; position: relative; }
 .parameter-table .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .parameter-table label { display: block; }
 .parameter-table input:is([data-parameter], [data-path]) { display: block; margin: 0; border: 0; border-radius: 0; background: transparent; padding: 10px 9px; outline: none; width: 100%; }
+.parameter-table .efficiency-prefix + input[data-parameter] { padding-left: 5px; }
 .parameter-table input[readonly] { cursor: default; user-select: none; }
 #parameters [data-parameter][data-variable=true] { color: #a9c4ff; }
 #parameters [data-parameter][aria-invalid=true] {

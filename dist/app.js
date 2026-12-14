@@ -250,13 +250,10 @@ function showSpectrum(spectrum) {
     message = spectrum.error;
     style = 'error';
   } else if (spectrum?.fwhm > 0) {
-    const width = Number(spectrum.fwhm.toPrecision(6));
     const count = spectrum.samples.length;
-    message = `Δλ = ${width} nm FWHM · ${count} wavelength sample${count === 1 ? '' : 's'}`;
-    if (count > 1) message += view.value === 'intensity' ? ' · Time-averaged intensity' : ` · Instantaneous field · Seed ${phaseSeed}`;
     if (count === 1 || count < spectrum.minSamples) {
       style = 'warning';
-      message += count === 1 ? ' · One sample uses only λ.' : ' · The spectrum may be undersampled.';
+      message = count === 1 ? 'One sample uses only λ.' : 'The spectrum may be undersampled.';
       if (spectrum.minSamples > count) {
         message += validSamples(spectrum.minSamples)
           ? ` Try at least ${spectrum.minSamples} samples in Settings.`

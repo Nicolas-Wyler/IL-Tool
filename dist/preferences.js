@@ -1,5 +1,5 @@
 import { numberValue, setNumber } from './numbers.js';
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 export const DEFAULT_RESOLUTION = 640;
 export const DEFAULT_SAMPLES = 257;
 export const DEFAULT_POSITIONS = 100;

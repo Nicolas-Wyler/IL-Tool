@@ -16,7 +16,7 @@ Changing a row’s pitch or diffraction angle recalculates both values for that 
 
 **Settings → Incident polarization** sets the incoming electric field to vertical (y, default) or horizontal (x). The plot uses x to the right and y up. The z axis points from the mask to the wafer.
 
-Each grating has two **Efficiency η** inputs, TM then TE. Both accept fractions from 0 to 1, including formulas. Older projects copy their original efficiency into both cells. Their patterns may change because the calculation now accounts for field direction.
+Each row has two inputs under **Efficiency**, labeled **TM** and **TE**. Both accept fractions from 0 to 1, including formulas. Older projects copy their original efficiency into both cells. Their patterns may change because the calculation now accounts for field direction.
 
 At normal incidence each grating defines its own TM and TE directions. TE is parallel to the grooves. The incident TM component points across them. For vertical illumination, the input power fractions for an azimuth α are sin²α for TM and cos²α for TE. Horizontal illumination swaps these fractions. A 45° grating receives half of each before diffraction losses. The layout weights each footprint by the sum of these fractions multiplied by their respective efficiencies.
 
