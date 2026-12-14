@@ -1,6 +1,6 @@
 import { validExpression } from './expressions.js';
 import { readProjectFile } from './project-import.js';
-import { validResolution, validSamples, DEFAULT_SAMPLES } from './preferences.js';
+import { validResolution, validSamples, DEFAULT_SAMPLES, validPhaseSeed, DEFAULT_PHASE_SEED } from './preferences.js';
 const FORMAT = 'IL Tool';
 const VERSION = 1;
 const views = ['complex', 'intensity', 'phase', 'realSquared'];
@@ -14,6 +14,7 @@ export function projectFingerprint(settings) {
   const { timeSeconds, running, projectSavedFingerprint, selectionMode, schemaVersion, presetVersion, paletteVersion, autoFramingVersion, ...values } = settings;
   // A 1.x project with the new defaults still matches its saved fingerprint.
   if (values.spreadPercent === '0') delete values.spreadPercent;
+  if (values.phaseSeed === DEFAULT_PHASE_SEED) delete values.phaseSeed;
   if (values.wavelengthSamples === DEFAULT_SAMPLES) delete values.wavelengthSamples;
   return JSON.stringify({ ...values, rows: values.rows.map(({ selected, ...row }) => row) });
 }
@@ -31,6 +32,7 @@ export function parseSettings(text) {
       || !['wave', 'pitch'].includes(s.editMode) || !views.includes(s.view)
       || !['wavelength', 'workingDistance', 'gratingWidth'].every(key => numericText(s[key]))
       || s.spreadPercent !== undefined && !numericText(s.spreadPercent)
+      || s.phaseSeed !== undefined && !validPhaseSeed(s.phaseSeed)
       || s.wavelengthSamples !== undefined && !validSamples(s.wavelengthSamples)
       || s.varValue !== undefined && !(Number.isFinite(s.varValue) && s.varValue >= 0 && s.varValue <= 1)
       || !Array.isArray(s.rows) || s.rows.length > 10000

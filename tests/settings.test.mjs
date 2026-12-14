@@ -49,3 +49,11 @@ for (const wavelengthSamples of [0, 2.5, 10002, '257', null]) {
   assert.throws(() => serializeSettings({ ...project, wavelengthSamples }));
 }
 for (const spreadPercent of [4, 'bad', null]) assert.throws(() => serializeSettings({ ...project, spreadPercent }));
+
+assert.equal(projectFingerprint(project), projectFingerprint({ ...project, phaseSeed: 35 }));
+assert.notEqual(projectFingerprint(broadband), projectFingerprint({ ...broadband, phaseSeed: 3 }));
+for (const phaseSeed of [0, 45, 4294967295]) {
+  const seeded = { ...broadband, phaseSeed };
+  assert.deepEqual(parseSettings(serializeSettings(seeded)), seeded);
+}
+for (const phaseSeed of [-1, .5, 4294967296, '35', null]) assert.throws(() => serializeSettings({ ...project, phaseSeed }));

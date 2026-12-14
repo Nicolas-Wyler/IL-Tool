@@ -29,3 +29,13 @@ assert.deepEqual([...data],[64,0,0,255,0,0,0,255]);
 colorField(new Float64Array([1,0]),new Float64Array([0,2]),'intensity',4,data);
 assert.deepEqual([...data],[64,64,64,255,255,255,255,255]);
 console.log('Passed: ZIP signatures and CRC, raw CSV matrices, exact vector overlap regions, viewport clipping, and shared field coloring.');
+
+// Instantaneous peaks above the reference scale remain distinguishable.
+// The exposure still uses the linear scale even when a snapshot is available.
+const re = new Float64Array([1, 2]), im = new Float64Array(2), mean = new Float64Array([.25, .5]);
+colorField(re, im, 'complex', 1, data, mean, true);
+assert.deepEqual([...data], [170,0,0,255,227,0,0,255]);
+colorField(re, im, 'realSquared', 1, data, mean, true);
+assert.deepEqual([...data], [170,170,170,255,227,227,227,255]);
+colorField(re, im, 'intensity', 1, data, mean, true);
+assert.deepEqual([...data], [64,64,64,255,128,128,128,255]);
