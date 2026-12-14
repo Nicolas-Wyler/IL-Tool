@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { expressionValue } from '../dist/numbers.js';
-import { conflictPairs, inRange, resolveProject } from '../dist/parameter-inputs.js';
+import { conflictPairs, inRange, inspectParameters, resolveProject } from '../dist/parameter-inputs.js';
 
 const inputs = {
   wavelength: '3+var', workingDistance: '1e3*2', gratingWidth: '80+20*var', varValue: .25,
@@ -40,3 +40,27 @@ for (const mode of ['wave', 'pitch']) {
   }
 }
 console.log('Passed: expression resolution for exports, slider endpoints, optical input ranges and dependency checks.');
+
+// A bad field must blank the plots without blocking unrelated calculations.
+const first = {}, second = {};
+function blockedBy(name) {
+  // The invalid field is already marked, as in a draft saved between edits.
+  const field = (row, key, value) => {
+    const bad = name === key && row !== second;
+    return { name: key, value: bad ? 'bad' : value, dataset: {}, closest: () => row,
+      getAttribute: () => bad ? 'true' : null, setAttribute: () => assert.ok(bad) };
+  };
+  const wavelength = field(null, 'wavelength', '3.1');
+  const fields = [wavelength, field(null, 'workingDistance', '2000'), field(null, 'gratingWidth', '80')];
+  for (const row of [first, second]) {
+    for (const [key, value] of Object.entries(inputs.rows[0])) fields.push(field(row, key, value));
+  }
+  const form = { elements: { wavelength }, querySelectorAll: () => fields };
+  const { valid, blockedRows } = inspectParameters(form, 'pitch');
+  assert.equal(valid, false);
+  return [...blockedRows];
+}
+for (const name of ['efficiency', 'azimuth', 'gratingWidth']) assert.deepEqual(blockedBy(name), []);
+for (const name of ['pitch', 'phase', 'radius']) assert.deepEqual(blockedBy(name), [first]);
+for (const name of ['workingDistance', 'wavelength']) assert.deepEqual(blockedBy(name), [first, second]);
+console.log('Passed: invalid entries block only dependent row calculations.');

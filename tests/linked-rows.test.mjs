@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { defaultRows, linkRow, updateRow, pitchFromTheta, phaseFromPath, waveFromRow, gratingAzimuth, normalizeLinkedState } from '../dist/linked-rows.js';
+import { defaultRows, linkRow, updateRow, reconcileRow, pitchFromTheta, phaseFromPath, waveFromRow, gratingAzimuth, normalizeLinkedState } from '../dist/linked-rows.js';
 import { inPlaneWavevector, superpositionAt } from '../dist/field.js';
 import { gratingSquare } from '../dist/grating-geometry.js';
 const near = (a, b, tolerance = 1e-7) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
@@ -135,3 +135,37 @@ near(Number(typing.row.radius), 155.497591787, 1e-10);
 assert.equal(change(typing, { phase: '472.345222565' }).row.radius, typing.row.radius);
 near(Number(change(zeroRadius, { phase: String(Number(zeroRadius.row.phase) - 90) }).row.radius), .030);
 console.log('Passed: grating translation, phase periodicity, signed angles and six-wave intensity.');
+
+// An existing formula is not a simultaneous edit when the geometry changes.
+for (const field of ['phase', 'radius']) {
+  const variables = new Set([field]);
+  const supplied = { ...initial.row, [field]: field === 'phase' ? '180' : '155.5' };
+  const manual = reconcileRow(supplied, 3.1, 2000, 'pitch', initial, { edits: variables, variables }).state;
+  const unchanged = reconcileRow(manual.row, 3.1, 2000, 'pitch', manual, { edits: new Set(['azimuth']), variables });
+  assert.deepEqual(pair(unchanged.state), pair(manual));
+  assert.equal(unchanged.reset.size, 0);
+  const fresh = linkRow(initial.row, 3.1, 1500, 'pitch');
+  for (const value of [manual.row[field], fresh[field]]) {
+    const { state, reset } = reconcileRow({ ...manual.row, [field]: value }, 3.1, 1500, 'pitch', manual,
+      { edits: new Set(), variables });
+    assert.deepEqual(pair(state), [fresh.phase, fresh.radius]);
+    assert.deepEqual(reset, new Set(['phase', 'radius']));
+  }
+  const other = field === 'phase' ? 'radius' : 'phase';
+  const cleared = reconcileRow({ ...manual.row, [other]: '' }, 3.1, 2000, 'pitch', manual,
+    { edits: new Set([other]), variables });
+  assert.deepEqual(pair(cleared.state), pair(initial));
+  assert.ok(cleared.reset.has(field));
+}
+
+// A toggle alone preserves placement. Editing the newly active driver must
+// work even when the former driver was still controlling a slider sweep.
+const switched = reconcileRow({ ...custom.row, theta: '8' }, 3.1, 2000, 'wave', custom,
+  { edits: new Set(['theta']), variables: new Set(['pitch']) });
+const expected = linkRow({ theta: '8' }, 3.1, 2000, 'wave');
+assert.deepEqual(pair(switched.state), [expected.phase, expected.radius]);
+assert.ok(switched.reset.has('pitch'));
+const invalidDraft = { ...custom, row: { ...custom.row, pitch: '' } };
+const repaired = reconcileRow(initial.row, 3.1, 2000, 'pitch', invalidDraft, { edits: new Set(['pitch']) });
+assert.ok(repaired.reset.has('phase') && repaired.reset.has('radius'));
+console.log('Passed: formula resets, equal-value collisions, clearing, driver switches and invalid draft recovery.');

@@ -86,5 +86,10 @@ export function inspectParameters(form, mode, event) {
     else if (field.dataset.variable) delete field.dataset.variable;
     if (wasInvalid !== invalid.has(field) && field !== document.activeElement) setNumber(field, numberText(field));
   }
-  return { valid: invalid.size === 0, variables };
+  const blockedRows = new Set();
+  for (const [element, row] of groups) {
+    if ([master.wavelength, master.workingDistance, row.pitch, row.theta, row.phase, row.radius]
+      .some(field => invalid.has(field))) blockedRows.add(element);
+  }
+  return { valid: invalid.size === 0, variables, blockedRows };
 }

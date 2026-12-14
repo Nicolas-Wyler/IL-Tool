@@ -15,7 +15,7 @@ import { setupGratings } from './gratings.js';
 import { setupUpdates } from './updates.js';
 import { LIGHT_SPEED, fillSuperposition, colorField } from './field.js';
 
-import { updateRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
+import { reconcileRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
 
 const DEFAULT_PRESET = '2026-10-22-contact-holes';
 const form = document.querySelector('#parameters');
@@ -114,27 +114,44 @@ function setRowAccess(row) {
     input.setAttribute('aria-readonly', String(derived));
   }
 }
+// Recalculate each keystroke from the start of the edit. A prefix like "50"
+// must not silently delete a conflicting formula before "+var" is typed.
+let preview;
+function endPreview() { preview = undefined; }
+form.addEventListener('focusout', endPreview);
+form.addEventListener('tablecommit', endPreview);
+form.addEventListener('change', endPreview);
+function startPreview(input) {
+  if (!input?.matches('[data-parameter]')) return endPreview();
+  let correcting = input.hasAttribute('aria-invalid');
+  if (preview?.input === input) {
+    correcting = preview.correcting;
+    for (const [field, raw] of preview.values) setNumber(field, raw);
+    for (const [row, previous] of preview.links) rowLinks.set(row, previous);
+  }
+  preview = { input, correcting, values: new Map(), links: new Map() };
+}
 function syncRow(row, event, variables) {
   const current = resolveRow(captureRow(row));
   const previous = rowLinks.get(row);
-  const edits = new Set(event?.detail?.edits?.get(row));
+  const direct = new Set(event?.detail?.edits?.get(row));
   const target = event?.target;
-  if (target?.matches('[data-parameter]') && row.contains(target)) edits.add(target.name);
-  const isVariable = name => variables.has(row.querySelector(`[name="${name}"]`));
-  const direct = new Set(edits);
-  // Retain an expression when a different control or the slider is edited.
-  for (const name of ['phase', 'radius']) {
-    const other = partner[name];
-    if (isVariable(name) && !(direct.has(other) && current[other] !== '')) edits.add(name);
+  if (target?.matches('[data-parameter]') && row.contains(target)) direct.add(target.name);
+  const fields = [...row.querySelectorAll('[data-parameter]')];
+  const rowVariables = new Set(fields.filter(field => variables.has(field)).map(field => field.name));
+  // Deleting a rejected second formula cancels the conflict. The original
+  // formula still controls the pair until a valid replacement is supplied.
+  if (preview?.correcting && current[target.name] === '' && rowVariables.has(partner[target.name])) {
+    direct.delete(target.name);
   }
   let mode = editMode;
-  if (isVariable('pitch') && !direct.has('theta')) mode = 'pitch';
-  if (isVariable('theta') && !direct.has('pitch')) mode = 'wave';
+  if (rowVariables.has('pitch') && !direct.has('theta')) mode = 'pitch';
+  if (rowVariables.has('theta') && !direct.has('pitch')) mode = 'wave';
   let phaseAnchor;
   if (direct.has('phase')) {
     const original = table.editStart(target);
     if (original) phaseAnchor = expressionValue(original.radius).text;
-  } else if (isVariable('phase') && edits.has('phase')) {
+  } else if (rowVariables.has('phase')) {
     // Preserve the chosen period when restoring a project. During a sweep
     // follow the unwrapped change in phase, even if a frame skips a full turn.
     phaseAnchor = previous?.row.radius ?? current.radius;
@@ -143,15 +160,17 @@ function syncRow(row, event, variables) {
       phaseAnchor = String(Math.max(0, Number(previous.row.radius) + shift));
     }
   }
-  const next = updateRow(current, numberValue(wavelengthInput), numberValue(workingDistance), mode,
-    previous, edits, phaseAnchor);
+  const { state: next, reset } = reconcileRow(current, numberValue(wavelengthInput), numberValue(workingDistance),
+    mode, previous, { edits: direct, variables: rowVariables, phaseAnchor });
+  if (preview) preview.links.set(row, previous);
   rowLinks.set(row, next);
   const linked = next.row;
   row.dataset.angleSign = linked.angleSign;
-  for (const name of rowNames) {
-    const input = row.querySelector(`[name="${name}"]`);
+  for (const input of fields) {
+    const name = input.name;
     // Leave the native input buffer alone while typing a sign or decimal.
-    if (input !== target && linked[name] !== current[name]) {
+    if (input !== target && (linked[name] !== current[name] || reset.has(name) && numberText(input) !== linked[name])) {
+      if (preview) preview.values.set(input, numberText(input));
       setNumber(input, linked[name]);
       if (variables.delete(input)) delete input.dataset.variable;
     }
@@ -165,14 +184,8 @@ function syncRow(row, event, variables) {
 }
 function syncRows(event) {
   const input = event?.target;
-  const original = input && table?.editStart(input);
-  const other = partner[input?.name];
-  // A numeric prefix such as "150" in "150+var" may have temporarily
-  // recalculated its partner. Validate against the formula at edit start.
-  if (original && other && expressionValue(original[other]).usesVar && expressionValue(numberText(input)).usesVar) {
-    setNumber(input.closest('tr').querySelector(`[name="${other}"]`), original[other]);
-  }
-  const { valid, variables } = inspectParameters(form, editMode, event);
+  startPreview(input);
+  const { valid, variables, blockedRows } = inspectParameters(form, editMode, event);
   validInputs = valid;
   modeSwitch.setAttribute('aria-checked', String(editMode === 'pitch'));
   if (input === slider) {
@@ -182,8 +195,18 @@ function syncRows(event) {
       if (field.value !== before && !field.hasAttribute('aria-invalid')) highlightUpdate(field);
     }
   }
-  if (valid) {
-    for (const row of waveList.children) syncRow(row, event, variables);
+  // Invalid data blanks both plots, but independent edit chains must still
+  // advance in order, including during undo or restoration of an invalid draft.
+  for (const row of waveList.children) {
+    if (!blockedRows.has(row)) {
+      syncRow(row, event, variables);
+    } else if (!rowLinks.get(row)) {
+      // A restored draft has no last valid calculation. Keep its inputs as
+      // the baseline so correcting a bad pitch, angle, gap or wavelength
+      // also expires the old overrides.
+      rowLinks.set(row, { row: resolveRow(captureRow(row)), mode: editMode,
+        wavelength: numberValue(wavelengthInput), workingDistance: numberValue(workingDistance) });
+    }
   }
   varControl.hidden = variables.size === 0;
 }
