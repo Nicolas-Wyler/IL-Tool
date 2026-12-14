@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { zipFiles, matrixCSV, crc32, additiveRegions, intersectPolygon, polygonArea } from '../dist/export-data.js';
-import { colorField } from '../dist/field.js';
+import { colorField, exposureStats } from '../dist/field.js';
 import { gratingSquare } from '../dist/grating-geometry.js';
 const square = (x, y, size) => [{x,y},{x:x+size,y},{x:x+size,y:y+size},{x,y:y+size}];
 const regions = additiveRegions([{polygon:square(0,0,2),weight:.25},{polygon:square(1,0,2),weight:.75}]);
@@ -39,3 +39,26 @@ colorField(re, im, 'realSquared', 1, data, mean, true);
 assert.deepEqual([...data], [170,170,170,255,227,227,227,255]);
 colorField(re, im, 'intensity', 1, data, mean, true);
 assert.deepEqual([...data], [64,64,64,255,128,128,128,255]);
+
+colorField(re, im, 'realSquared', 1, data, null, false, { realTotal: mean });
+assert.deepEqual([...data], [64,64,64,255,128,128,128,255]);
+
+// Per-image normalization acts on raw squared values and preserves phase.
+const levels = new Uint8ClampedArray(12);
+const r = new Float64Array([1, 2, 3]), y = new Float64Array(3), normalized = { normalize: true };
+colorField(r, y, 'complex', 4, levels, null, true, normalized);
+assert.deepEqual([...levels], [0,0,0,255,96,0,0,255,255,0,0,255]);
+colorField(r, y, 'realSquared', 4, levels, null, true, { ...normalized, realTotal: [2,4,6] });
+assert.deepEqual([...levels], [0,0,0,255,128,128,128,255,255,255,255,255]);
+colorField(r, y, 'intensity', 4, levels, [1,1.5,3], true, normalized);
+assert.deepEqual([...levels], [0,0,0,255,64,64,64,255,255,255,255,255]);
+colorField(r, y, 'phase', 4, levels, null, true, normalized);
+assert.deepEqual([...levels], [255,0,0,255,255,0,0,255,255,0,0,255]);
+for (const value of [0, .2]) {
+  colorField(r, y, 'intensity', 4, levels, [value,value,value], true, normalized);
+  assert.equal(levels[0], value ? 255 : 0);
+}
+assert.deepEqual(exposureStats([1,3,2]), { min: 1, max: 3, contrast: .5 });
+assert.equal(exposureStats([0,0]).contrast, null);
+assert.equal(exposureStats([.1,.1]).contrast, 0);
+assert.equal(exposureStats([2,0]).contrast, 1);

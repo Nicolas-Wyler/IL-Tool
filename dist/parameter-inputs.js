@@ -1,6 +1,6 @@
 import { expressionValue, numberText, setNumber } from './numbers.js';
 
-export const rowNames = ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'];
+export const rowNames = ['theta', 'phase', 'pitch', 'efficiency', 'efficiencyTE', 'azimuth', 'radius'];
 const masterNames = ['wavelength', 'spreadPercent', 'workingDistance', 'gratingWidth'];
 export const partner = { theta: 'pitch', pitch: 'theta', phase: 'radius', radius: 'phase' };
 
@@ -19,7 +19,7 @@ function resolved(source, names, value) {
   return Object.fromEntries(names.map(name => [name, expressionValue(source[name], value).text]));
 }
 export function resolveRow(row, value) {
-  return { ...row, ...resolved(row, rowNames, value) };
+  return { ...row, ...resolved({ efficiencyTE: row.efficiency, ...row }, rowNames, value) };
 }
 export function resolveProject(project) {
   return { ...project, ...resolved({ spreadPercent: '0', ...project }, masterNames, project.varValue),
@@ -33,7 +33,7 @@ export function inRange(name, value, wavelength) {
     case 'spreadPercent': case 'workingDistance': case 'radius': return value >= 0;
     case 'pitch': return value > 0 && (!Number.isFinite(wavelength) || value > wavelength);
     case 'theta': return Math.abs(value) < 90;
-    case 'efficiency': return value >= 0 && value <= 1;
+    case 'efficiency': case 'efficiencyTE': return value >= 0 && value <= 1;
     default: return true;
   }
 }

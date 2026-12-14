@@ -124,14 +124,26 @@ export function gratingAzimuth(row) {
   return wrapDegrees(Number(row.azimuth) + (Number(row.theta) > 0 ? 180 : 0));
 }
 
-export function waveFromRow(row, wavelength) {
-  return { wavelength, theta: Number(row.theta), phase: Number(row.phase), azimuth: Number(row.azimuth),
-    amplitude: Math.sqrt(Number(row.efficiency)) };
+// The azimuth is the grating normal in the mask plane, perpendicular to
+// its grooves. For normal incidence the signed TM projection is along this
+// normal and the TE projection is along the grooves. Keep both signs.
+export function waveFromRow(row, wavelength, incident = 'vertical') {
+  const azimuth = Number(row.azimuth), theta = Number(row.theta);
+  const alpha = wrapDegrees(azimuth) * Math.PI / 180;
+  // Eliminate spurious components and arbitrary phases on the principal axes.
+  const clean = x => Math.abs(x) < 1e-15 ? 0 : x;
+  const ux = clean(Math.cos(alpha)), uy = clean(Math.sin(alpha));
+  const te = Math.sqrt(Number(row.efficiencyTE ?? row.efficiency)) * (incident === 'vertical' ? ux : -uy);
+  const tm = Math.sqrt(Number(row.efficiency)) * (incident === 'vertical' ? uy : ux);
+  const efficiency = Math.min(1, te * te + tm * tm);
+  const amplitude = Math.sqrt(efficiency);
+  return { wavelength, theta, phase: Number(row.phase), azimuth, amplitude, efficiency,
+    polarization: { ux, uy, te, tm, signedFrequency: Math.sin(theta * Math.PI / 180) / wavelength } };
 }
 
 export function defaultRows() {
   return [0, 60, 120, 180, 240, 300].map(azimuth => ({
-    theta: '', phase: '', pitch: '40', efficiency: '1', azimuth: String(azimuth), angleSign: 1
+    theta: '', phase: '', pitch: '40', efficiency: '1', efficiencyTE: '1', azimuth: String(azimuth), angleSign: 1
   }));
 }
 

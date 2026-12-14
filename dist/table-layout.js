@@ -11,7 +11,13 @@ export function distributeColumns(available, minimums) {
 }
 
 export function setupTableLayout(table) {
-  const headers = [...table.tHead.rows[0].cells].slice(1, -1);
+  // The two efficiency inputs share one heading and split its width equally.
+  let start = 0;
+  const groups = [...table.tHead.rows[0].cells].slice(1, -1).map(header => {
+    const group = { header, start, span: header.colSpan };
+    start += group.span;
+    return group;
+  });
   const columns = [...table.querySelectorAll('col')].slice(1, -1);
   const measure = document.createElement('canvas').getContext('2d');
   const fontOf = element => {
@@ -21,23 +27,26 @@ export function setupTableLayout(table) {
   let frame = null;
   function layout() {
     frame = null;
-    const minimums = headers.map((header, column) => {
+    const minimums = groups.map(({ header, start, span }) => {
       const compact = header.querySelector('.header-compact');
       measure.font = fontOf(header);
-      let minimum = measure.measureText(compact.textContent).width + 20;
+      let minimum = span > 1 ? 40 : measure.measureText(compact.textContent).width + 20;
       for (const row of table.tBodies[0].rows) {
-        const input = row.cells[column + 1].querySelector('input');
-        if (!input) continue;
-        measure.font = fontOf(input);
-        minimum = Math.max(minimum, measure.measureText(input.value || input.placeholder).width + 20);
+        for (let i = 0; i < span; i++) {
+          const input = row.cells[start + i + 1].querySelector('input');
+          if (!input) continue;
+          measure.font = fontOf(input);
+          minimum = Math.max(minimum, measure.measureText(input.value || input.placeholder).width + 20);
+        }
       }
-      return Math.ceil(minimum);
+      return Math.ceil(minimum) * span;
     });
     const widths = distributeColumns(table.parentElement.clientWidth - 80, minimums);
     table.style.width = `${80 + widths.reduce((sum, width) => sum + width, 0)}px`;
     widths.forEach((width, index) => {
-      columns[index].style.width = `${width}px`;
-      const header = headers[index], full = header.querySelector('.header-full'), compact = header.querySelector('.header-compact');
+      const { header, start, span } = groups[index];
+      for (let i = 0; i < span; i++) columns[start + i].style.width = `${width / span}px`;
+      const full = header.querySelector('.header-full'), compact = header.querySelector('.header-compact');
       measure.font = fontOf(header);
       const abbreviated = measure.measureText(full.textContent).width + 20 > width;
       full.hidden = abbreviated; compact.hidden = !abbreviated;

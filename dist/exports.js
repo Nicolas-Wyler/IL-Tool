@@ -1,11 +1,13 @@
-import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhases } from './spectrum.js';
-import { resolveProject } from './parameter-inputs.js';
-import { colorField, intensityLabel, intensityMax } from './field.js';
+import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhases, fillRealSquared } from './spectrum.js';
+import { createSweepResolver, positionProject } from './sweep-parameters.js';
+import { interferenceWidth, maskBounds, maskWidth, maskViewCenter } from './framing.js';
+import { resolveProject, rowNames } from './parameter-inputs.js';
+import { colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
 import { waveFromRow, gratingAzimuth } from './linked-rows.js';
 import { pathLengthUm, rowGeometry } from './grating-geometry.js';
 import { scaleLength, scaleLabel } from './viewport.js';
 import { projectFilename, serializeSettings } from './settings.js';
-import { zipFiles, matrixCSV, additiveRegions, intersectPolygon } from './export-data.js';
+import { createZipWriter, matrixCSVChunks, additiveRegions, intersectPolygon } from './export-data.js';
 
 const SIZE = 640;
 const xml = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch]);
@@ -22,7 +24,7 @@ function scaleSVG(bounds, unit, displaySize) {
     + `<path d="M${right - width},${bottom - 5 * s}v${5 * s}h${width}v${-5 * s}" fill="none" stroke="white" stroke-width="${s}"/></g>`;
 }
 
-function legendSVG(mode, displaySize, spectral) {
+function legendSVG(mode, displaySize, spectral, component, normalize) {
   const s = SIZE / displaySize, width = Math.min(SIZE / 2, 212 * s), x = 12 * s;
   const complex = mode === 'complex', brightness = mode !== 'phase', phase = mode === 'phase' || complex;
   const height = (14 + (complex ? 2 : 1) * 26) * s, y = SIZE - 12 * s - height;
@@ -32,23 +34,23 @@ function legendSVG(mode, displaySize, spectral) {
   let result = gradients + `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="${5 * s}" fill="#101114" fill-opacity=".7" stroke="#ffffff" stroke-opacity=".15" stroke-width="${s}"/>`;
   let top = y + 7 * s;
   if (brightness) {
-    const label = intensityLabel(mode, spectral), max = intensityMax(mode, spectral);
+    const label = intensityLabel(mode, spectral, component, normalize), max = intensityMax(mode, spectral, normalize);
     if (complex) { result += labels(top + 8 * s, '0', label, max); top += 14 * s; }
     result += ramp(top, 'brightness'); top += 12 * s;
     if (!complex) { result += labels(top + 11 * s, '0', label, max); top += 14 * s; }
   }
-  if (phase) result += ramp(top, 'phase') + labels(top + 23 * s, '−π', 'Phase', 'π');
+  if (phase) result += ramp(top, 'phase') + labels(top + 23 * s, '−π', 'Phase · ' + component, 'π');
   return result;
 }
 
-function maskExport(snapshot, bounds, displaySize, resolution) {
+function maskExport(snapshot, bounds, displaySize, resolution, waves) {
   const width = Number(snapshot.gratingWidth), lambda = Number(snapshot.wavelength), distance = Number(snapshot.workingDistance);
   const toPixel = polygon => polygon.map(p => ({ x: ((p.x - bounds.x) / bounds.width + .5) * SIZE, y: (.5 - (p.y - bounds.y) / bounds.width) * SIZE }));
   const boundary = [{ x: bounds.x - bounds.width / 2, y: bounds.y - bounds.width / 2 }, { x: bounds.x + bounds.width / 2, y: bounds.y - bounds.width / 2 },
     { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.width / 2 }, { x: bounds.x - bounds.width / 2, y: bounds.y + bounds.width / 2 }];
   const centered = [], gratings = [], rows = ['type,source_row,vertex,x_um,y_um,normalized_intensity,color'];
   snapshot.rows.forEach((row, index) => {
-    const azimuth = gratingAzimuth(row), efficiency = Number(row.efficiency);
+    const azimuth = gratingAzimuth(row), efficiency = waves[index].efficiency;
     const layout = rowGeometry(row, lambda, distance, width, azimuth);
     if (!layout) return;
     if (efficiency > 0) centered.push({ polygon: layout.footprint.corners, weight: efficiency });
@@ -84,77 +86,223 @@ async function pngWithOverlays(canvas, overlays, resolution) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-export function setupExport({ capture, fieldBounds, maskBounds, valid, prepare, onExport }) {
+function makeFrame(snapshot, evaluated, field, mask) {
+  const lambda = Number(evaluated.wavelength), gap = Number(evaluated.workingDistance);
+  const waves = evaluated.rows.map(row => waveFromRow(row, lambda, snapshot.incidentPolarization));
+  const spectrum = spectrumFor(waves, lambda, Number(evaluated.spreadPercent), snapshot.wavelengthSamples, gap);
+  if (spectrum.error) throw new Error(spectrum.error);
+  if (!field) {
+    const { zoom, x, y } = snapshot.fieldViewport;
+    field = { x, y, width: interferenceWidth(waves, lambda) / zoom };
+    const rows = evaluated.rows.map(row => ({ ...row, gratingAzimuth: gratingAzimuth(row) }));
+    const extent = maskBounds(rows, lambda, gap, Number(evaluated.gratingWidth));
+    const layout = snapshot.layoutViewport;
+    mask = { x: layout.x, y: layout.y, width: maskWidth(extent) / layout.zoom };
+    Object.assign(mask, maskViewCenter(extent, mask));
+  }
+  snapshot.layoutViewport = { ...snapshot.layoutViewport, x: mask.x, y: mask.y };
+  return { snapshot, evaluated, field, mask, waves, spectrum };
+}
+
+function createBuffers(resolution, combineReal) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = resolution;
+  const context = canvas.getContext('2d');
+  const matrix = () => new Float64Array(resolution * resolution);
+  return { resolution, canvas, context, pixels: context.createImageData(resolution, resolution),
+    real: matrix(), imaginary: matrix(), averaged: matrix(), realTotal: combineReal ? matrix() : null };
+}
+
+// Flush each dataset before reusing the buffers for the next slider position.
+async function writeFrame(writer, folder, frame, buffers, signal) {
+  const { snapshot, evaluated, field, mask, waves, spectrum } = frame;
+  const { resolution, real, imaginary, averaged, realTotal, canvas, context, pixels, maskSize, fieldSize } = buffers;
+  const ceiling = Math.max(1, waves.reduce((sum, wave) => sum + wave.amplitude, 0) ** 2);
+  const gap = Number(evaluated.workingDistance);
+  const spectral = spectrum.samples.length > 1;
+  const phases = sourcePhases(spectrum.samples, snapshot.phaseSeed);
+  const component = snapshot.fieldComponent;
+  const normalize = snapshot.normalizeBrightness;
+  fillExposure(averaged, imaginary, resolution, resolution, field, waves, gap, spectrum, real);
+  if (realTotal) fillRealSquared(realTotal, real, imaginary, resolution, resolution, field, waves, gap, spectrum.samples, phases, snapshot.timeSeconds);
+  fillSnapshot(real, imaginary, resolution, resolution, field, waves, gap, spectrum.samples, phases, snapshot.timeSeconds, component);
+  const left = maskExport(evaluated, mask, maskSize, resolution, waves);
+  const exposure = exposureStats(averaged);
+  const files = [{ name: 'mask.svg', data: left.drawing }, { name: 'mask-polygons.csv', data: left.data },
+    { name: projectFilename(snapshot.projectName), data: serializeSettings(snapshot) }];
+  files.push({ name: 'polarization.csv', data: 'row,azimuth_deg,eta_TM,eta_TE,TM_power,TE_power,total_power\n'
+    + waves.map((w, i) => [i + 1, w.azimuth, evaluated.rows[i].efficiency, evaluated.rows[i].efficiencyTE,
+      w.polarization.tm ** 2, w.polarization.te ** 2, w.efficiency].join(',')).join('\n') + '\n' });
+  if (spectrum.fwhm > 0) files.push({ name: 'spectrum.csv', data: 'wavelength_nm,weight,source_phase_rad\n'
+    + spectrum.samples.map((s, j) => `${s.wavelength},${s.weight},${phases[j]}`).join('\n') + '\n' });
+  const modes = [['complex','complex-field'], ['intensity','intensity'], ['phase','phase'], ['realSquared','real-squared']];
+  for (const [mode, name] of modes) {
+    signal.throwIfAborted();
+    const combined = mode === 'realSquared' && snapshot.combineReal;
+    colorField(real, imaginary, mode, ceiling, pixels.data, averaged, spectral, { realTotal, normalize });
+    context.putImageData(pixels, 0, 0);
+    files.push({ name: `${name}.png`, data: await pngWithOverlays(canvas, legendSVG(mode, fieldSize, spectral, combined ? 'combined' : component, normalize) + scaleSVG(field, 'nm', fieldSize), resolution) });
+  }
+  const values = {
+    'complex-real': i => real[i], 'complex-imaginary': i => imaginary[i],
+    intensity: i => averaged[i],
+    'phase-radians': i => Math.atan2(imaginary[i], real[i]), 'real-squared': i => realTotal ? realTotal[i] : real[i] ** 2
+  };
+  for (const [name, value] of Object.entries(values)) files.push({ name: `${name}.csv`, data: matrixCSVChunks(resolution, resolution, value) });
+  files.push({ name: 'coordinates.csv', data: 'pixel,x_nm,y_nm\n' + Array.from({ length: resolution }, (_, i) =>
+    `${i},${field.x + ((i + .5) / resolution - .5) * field.width},${field.y + (.5 - (i + .5) / resolution) * field.width}`).join('\n') + '\n' });
+  const { projectSavedFingerprint, ...settings } = snapshot;
+  files.push({ name: 'metadata.json', data: JSON.stringify({ settings, fieldBoundsNm: field, maskBoundsUm: mask,
+    evaluated: { wavelengthNm: Number(evaluated.wavelength), gapUm: gap, gratingWidthUm: Number(evaluated.gratingWidth),
+      spreadPercent: Number(evaluated.spreadPercent), rows: evaluated.rows.map(row => Object.fromEntries(
+        rowNames.map(key => [key, row[key] === '' ? null : Number(row[key])]))) },
+    exposure: { ...exposure, source: 'raw intensity.csv', contrastDefinition: '(max − min) / (max + min)' },
+    polarization: {
+      incident: snapshot.incidentPolarization, component, axes: 'x right, y up, z from mask to wafer',
+      efficiency: 'efficiency = TM, efficiencyTE = TE, fractions of the corresponding input power, fixed across the band',
+      phase: 'same row phase for both, no additional retardance or polarization conversion',
+      intensity: 'sum of |Ex|² + |Ey|² + |Ez|² weighted over wavelengths',
+      fieldFiles: 'complex and phase use the selected component. The other axes have suffixed real and imaginary CSVs.',
+      realSquared: snapshot.combineReal ? 'sum of squared real components x, y, z' : component
+    },
+    pathLengthsUm: evaluated.rows.map(row => pathLengthUm(gap, Number(row.radius))),
+    spectrum: {
+      centerNm: Number(evaluated.wavelength), spreadPercent: Number(evaluated.spreadPercent), fwhmNm: spectrum.fwhm,
+      profile: spectrum.fwhm > 0 ? 'sinc² in wavelength, first zero to first zero, normalized midpoint weights' : 'monochromatic',
+      samplesUsed: spectrum.samples.length, estimatedMinimumSamples: spectrum.minSamples,
+      estimatedCoherenceLengthNm: spectrum.fwhm === 0 ? 'Infinity' : coherenceLengthNm(Number(evaluated.wavelength), Number(evaluated.spreadPercent)),
+      intensity: spectral ? 'weighted mean of intensities at fixed mask geometry' : 'central wavelength',
+      otherViews: spectral ? 'instantaneous complex field, phase and real part squared at settings.timeSeconds' : 'central wavelength',
+      sourcePhases: spectral ? 'one seeded phase per wavelength shared by all gratings, sqrt(weight) amplitudes, exp(-iωt)' : 'zero',
+      rowPhase: 'φ₀ + g[kz(λ) − kz(λ₀)] at wafer origin with fixed transverse wavevector',
+      maskFootprints: 'central wavelength'
+    },
+    matrixShape: [resolution, resolution], samples: 'pixel centers; columns increase x; rows decrease y',
+    units: { real: 'a.u.', imaginary: 'a.u.', intensity: 'a.u.', phase: 'radians', realSquared: 'a.u.' },
+    displayIntensityDivisor: normalize ? null : ceiling,
+    brightness: normalize ? 'linear min to max per image, uniform nonzero fields white, zero black, phase unchanged'
+      : 'intensity divided by displayIntensityDivisor',
+    snapshotBrightness: normalize ? 'linear per-image normalization' : spectral ? 'x / (x + 0.5) with x = raw intensity / displayIntensityDivisor' : 'linear',
+    csvValues: 'raw, unnormalized; phase at exact zero is undefined' }, null, 2) });
+  for (const file of files) {
+    signal.throwIfAborted();
+    await writer.add(folder + file.name, file.data);
+  }
+  for (const axis of ['x', 'y', 'z']) {
+    if (axis === component) continue;
+    signal.throwIfAborted();
+    fillSnapshot(real, imaginary, resolution, resolution, field, waves, gap, spectrum.samples, phases, snapshot.timeSeconds, axis);
+    await writer.add(folder + 'complex-real-' + axis + '.csv', matrixCSVChunks(resolution, resolution, i => real[i]));
+    await writer.add(folder + 'complex-imaginary-' + axis + '.csv', matrixCSVChunks(resolution, resolution, i => imaginary[i]));
+  }
+  return exposure;
+}
+
+function sweepProgress(controller) {
+  const progress = document.createElement('div'), status = document.createElement('span');
+  progress.className = 'update-toast sweep-progress';
+  status.role = 'status';
+  const cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', () => { controller.abort(); cancel.disabled = true; });
+  progress.append(status, cancel);
+  document.body.append(progress);
+  return { remove: () => progress.remove(), update: text => { status.textContent = text; } };
+}
+
+async function writeSweep(writer, snapshot, buffers, progress, signal) {
+  const resolve = createSweepResolver(snapshot);
+  const count = snapshot.sweepPositions;
+  const perRow = ['theta_deg', 'phase_deg', 'pitch_nm', 'eta_TM', 'eta_TE', 'azimuth_deg', 'radius_um', 'path_um'];
+  const headers = ['step', 'var', 'folder', 'status', 'intensity_min', 'intensity_max', 'contrast',
+    'wavelength_nm', 'spread_percent', 'gap_um', 'grating_width_um', 'field_width_nm',
+    ...snapshot.rows.flatMap((_, i) => perRow.map(name => 'row' + (i + 1) + '_' + name))];
+  const records = [headers.join(',')];
+  let invalid = 0;
+  for (let i = 0; i < count; i++) {
+    signal.throwIfAborted();
+    const position = Math.round(10000 * i / (count - 1)) / 10000;
+    const folder = 'sweep/' + String(i + 1).padStart(5, '0') + '/';
+    progress.update('Exporting ' + (i + 1) + ' / ' + count);
+    // Allow the browser to handle cancellation even on a run of invalid steps.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    let frame;
+    try {
+      const evaluated = resolve(position);
+      frame = makeFrame(positionProject(snapshot, evaluated), evaluated);
+    } catch (error) {
+      // An invalid optical input at one position must not lose the other steps.
+      invalid++;
+      const inputs = serializeSettings({ ...snapshot, varValue: position, running: false });
+      await writer.add(folder + 'error.txt', 'var = ' + position + '\n' + error.message
+        + '\n\nAttempted inputs (linked values could not be computed):\n' + inputs + '\n');
+      records.push([i + 1, position, folder, 'invalid', ...Array(headers.length - 4).fill('')].join(','));
+      continue;
+    }
+    const stats = await writeFrame(writer, folder, frame, buffers, signal);
+    const p = frame.evaluated;
+    records.push([i + 1, position, folder, 'ok', stats.min, stats.max, stats.contrast,
+      p.wavelength, p.spreadPercent, p.workingDistance, p.gratingWidth, frame.field.width,
+      ...p.rows.flatMap(row => [...rowNames.map(key => row[key]), pathLengthUm(Number(p.workingDistance), Number(row.radius))])].join(','));
+  }
+  await writer.add('sweep.csv', records.join('\n') + '\n');
+  return invalid;
+}
+
+function message(text) {
+  const toast = document.createElement('div'); toast.className = 'update-toast'; toast.role = 'status';
+  toast.textContent = text; document.body.append(toast); setTimeout(() => toast.remove(), 5000);
+}
+
+export function setupExport({ capture, fieldBounds, maskBounds: getMaskBounds, valid, prepare, onExport }) {
   const button = document.querySelector('#export');
   button.addEventListener('click', async () => {
-    if (!valid()) return;
-    if (!await prepare()) return;
+    if (!valid() || !await prepare()) return;
     button.disabled = true; button.setAttribute('aria-busy', 'true');
+    const controller = new AbortController(), { signal } = controller;
+    let output, progress;
     try {
-      // Capture both viewports and one physical instant before asynchronous encoding.
-      const snapshot = capture(), field = fieldBounds(), mask = maskBounds();
-      snapshot.layoutViewport = { ...snapshot.layoutViewport, x: mask.x, y: mask.y };
+      // One time, seed, geometry and set of input expressions for the entire ZIP.
+      const snapshot = capture();
+      const frame = makeFrame(snapshot, resolveProject(snapshot), fieldBounds(), getMaskBounds());
       const resolution = snapshot.exportResolution ?? SIZE;
       const fieldSize = document.querySelector('.field-surface').getBoundingClientRect().width;
       const maskSize = document.querySelector('.placeholder-square').getBoundingClientRect().width;
-      const evaluated = resolveProject(snapshot);
-      const waves = evaluated.rows.map(row => waveFromRow(row, Number(evaluated.wavelength)));
-      const ceiling = Math.max(1, waves.reduce((sum, wave) => sum + wave.amplitude, 0) ** 2);
-      const real = new Float64Array(resolution * resolution), imaginary = new Float64Array(resolution * resolution);
-      const gap = Number(evaluated.workingDistance);
-      const spectrum = spectrumFor(waves, Number(evaluated.wavelength), Number(evaluated.spreadPercent), snapshot.wavelengthSamples, gap);
-      if (spectrum.error) throw new Error(spectrum.error);
-      const spectral = spectrum.samples.length > 1;
-      const phases = sourcePhases(spectrum.samples, snapshot.phaseSeed);
-      const averaged = spectral ? new Float64Array(real.length) : null;
-      if (averaged) fillExposure(averaged, imaginary, resolution, resolution, field, waves, gap, spectrum);
-      fillSnapshot(real, imaginary, resolution, resolution, field, waves, gap, spectrum.samples, phases, snapshot.timeSeconds);
-      const left = maskExport(evaluated, mask, maskSize, resolution);
-      const files = [{ name: 'mask.svg', data: left.drawing }, { name: 'mask-polygons.csv', data: left.data },
-        { name: projectFilename(snapshot.projectName), data: serializeSettings(snapshot) }];
-      if (spectrum.fwhm > 0) files.push({ name: 'spectrum.csv', data: 'wavelength_nm,weight,source_phase_rad\n'
-        + spectrum.samples.map((s, j) => `${s.wavelength},${s.weight},${phases[j]}`).join('\n') + '\n' });
-      const canvas = document.createElement('canvas'); canvas.width = canvas.height = resolution;
-      const context = canvas.getContext('2d'), pixels = context.createImageData(resolution, resolution);
-      const modes = [['complex','complex-field'], ['intensity','intensity'], ['phase','phase'], ['realSquared','real-squared']];
-      for (const [mode, name] of modes) {
-        colorField(real, imaginary, mode, ceiling, pixels.data, averaged, spectral); context.putImageData(pixels, 0, 0);
-        files.push({ name: `${name}.png`, data: await pngWithOverlays(canvas, legendSVG(mode, fieldSize, spectral) + scaleSVG(field, 'nm', fieldSize), resolution) });
+      const count = snapshot.varValue !== undefined && snapshot.sweepPositions > 1 ? snapshot.sweepPositions : 0;
+      const name = projectFilename(snapshot.projectName).replace(/\.iltool$/, '.zip');
+      // Send potentially very large sweeps directly to a file when supported.
+      if (count && (count + 1) * resolution ** 2 * 170 > 512 * 1024 ** 2 && window.top === window && window.showSaveFilePicker) {
+        const handle = await window.showSaveFilePicker({ suggestedName: name,
+          types: [{ description: 'ZIP archive', accept: { 'application/zip': ['.zip'] } }] });
+        output = await handle.createWritable();
       }
-      const values = {
-        'complex-real': i => real[i], 'complex-imaginary': i => imaginary[i],
-        intensity: i => averaged ? averaged[i] : real[i] ** 2 + imaginary[i] ** 2,
-        'phase-radians': i => Math.atan2(imaginary[i], real[i]), 'real-squared': i => real[i] ** 2
-      };
-      for (const [name, value] of Object.entries(values)) files.push({ name: `${name}.csv`, data: matrixCSV(resolution, resolution, value) });
-      files.push({ name: 'coordinates.csv', data: 'pixel,x_nm,y_nm\n' + Array.from({ length: resolution }, (_, i) =>
-        `${i},${field.x + ((i + .5) / resolution - .5) * field.width},${field.y + (.5 - (i + .5) / resolution) * field.width}`).join('\n') + '\n' });
-      const { projectSavedFingerprint, ...settings } = snapshot;
-      files.push({ name: 'metadata.json', data: JSON.stringify({ settings, fieldBoundsNm: field, maskBoundsUm: mask,
-        pathLengthsUm: evaluated.rows.map(row => pathLengthUm(gap, Number(row.radius))),
-        spectrum: {
-          centerNm: Number(evaluated.wavelength), spreadPercent: Number(evaluated.spreadPercent), fwhmNm: spectrum.fwhm,
-          profile: spectrum.fwhm > 0 ? 'sinc² in wavelength, first zero to first zero, normalized midpoint weights' : 'monochromatic',
-          samplesUsed: spectrum.samples.length, estimatedMinimumSamples: spectrum.minSamples,
-          estimatedCoherenceLengthNm: spectrum.fwhm === 0 ? 'Infinity' : coherenceLengthNm(Number(evaluated.wavelength), Number(evaluated.spreadPercent)),
-          intensity: spectral ? 'weighted mean of intensities at fixed mask geometry' : 'central wavelength',
-          otherViews: spectral ? 'instantaneous complex field, phase and real part squared at settings.timeSeconds' : 'central wavelength',
-          sourcePhases: spectral ? 'one seeded phase per wavelength shared by all gratings, sqrt(weight) amplitudes, exp(-iωt)' : 'zero',
-          rowPhase: 'φ₀ + g[kz(λ) − kz(λ₀)] at wafer origin with fixed transverse wavevector',
-          maskFootprints: 'central wavelength'
-        },
-        matrixShape: [resolution, resolution], samples: 'pixel centers; columns increase x; rows decrease y',
-        units: { real: 'a.u.', imaginary: 'a.u.', intensity: 'a.u.', phase: 'radians', realSquared: 'a.u.' },
-        displayIntensityDivisor: ceiling,
-        snapshotBrightness: spectral ? 'x / (x + 0.5) with x = raw intensity / displayIntensityDivisor' : 'linear',
-        csvValues: 'raw, unnormalized; phase at exact zero is undefined' }, null, 2) });
-      const zip = await zipFiles(files), url = URL.createObjectURL(zip), link = document.createElement('a');
-      link.href = url; link.download = projectFilename(snapshot.projectName).replace(/\.iltool$/, '.zip'); link.click();
+      if (count) {
+        progress = sweepProgress(controller);
+        progress.update('Exporting current view');
+      }
+      const writer = createZipWriter({ compress: count > 0, write: output ? bytes => output.write(bytes) : undefined });
+      const buffers = { ...createBuffers(resolution, snapshot.combineReal), fieldSize, maskSize };
+      await writeFrame(writer, '', frame, buffers, signal);
+      const invalid = count ? await writeSweep(writer, snapshot, buffers, progress, signal) : 0;
+      signal.throwIfAborted();
+      progress?.update('Finishing export');
+      const zip = await writer.close();
+      signal.throwIfAborted();
+      if (output) {
+        await output.close(); output = null;
+      } else {
+        const url = URL.createObjectURL(zip), link = document.createElement('a');
+        link.href = url; link.download = name; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
       onExport(snapshot);
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      if (invalid) message(invalid + ' invalid sweep position(s). See sweep.csv and the error files.');
     } catch (error) {
-      const message = document.createElement('div'); message.className = 'update-toast'; message.role = 'status';
-      message.textContent = error.message || 'Could not export plots.'; document.body.append(message); setTimeout(() => message.remove(), 3500);
-    } finally { button.disabled = false; button.removeAttribute('aria-busy'); }
+      if (output) await output.abort().catch(() => {});
+      if (error.name !== 'AbortError') message(error.message || 'Could not export plots.');
+    } finally {
+      progress?.remove();
+      button.disabled = false; button.removeAttribute('aria-busy');
+    }
   });
 }

@@ -40,6 +40,16 @@ assert.deepEqual(parseSettings(serializeSettings(sweep)), sweep);
 for (const varValue of [-.01, 1.01, null, '0']) assert.throws(() => serializeSettings({ ...sweep, varValue }));
 assert.throws(() => serializeSettings({ ...sweep, gratingWidth: 'var+foo' }));
 
+assert.equal(projectFingerprint(sweep), projectFingerprint({ ...sweep, sweepPositions: 100 }));
+assert.notEqual(projectFingerprint(sweep), projectFingerprint({ ...sweep, sweepPositions: 1 }));
+for (const sweepPositions of [1, 2, 100, 10001]) {
+  const configured = { ...sweep, sweepPositions };
+  assert.deepEqual(parseSettings(serializeSettings(configured)), configured);
+}
+for (const sweepPositions of [0, 1.5, 10002, '10', null]) {
+  assert.throws(() => serializeSettings({ ...sweep, sweepPositions }));
+}
+
 const broadband = { ...sweep, spreadPercent: '4*var', wavelengthSamples: 181 };
 assert.deepEqual(parseSettings(serializeSettings(broadband)), broadband);
 assert.equal(projectFingerprint(project), projectFingerprint({ ...project, spreadPercent: '0', wavelengthSamples: 257 }));
@@ -57,3 +67,14 @@ for (const phaseSeed of [0, 45, 4294967295]) {
   assert.deepEqual(parseSettings(serializeSettings(seeded)), seeded);
 }
 for (const phaseSeed of [-1, .5, 4294967296, '35', null]) assert.throws(() => serializeSettings({ ...project, phaseSeed }));
+
+const vector = { ...broadband, incidentPolarization: 'horizontal', fieldComponent: 'z', combineReal: true, normalizeBrightness: true,
+  rows: broadband.rows.map(r => ({ ...r, efficiencyTE: '.1+var/2' })) };
+assert.deepEqual(parseSettings(serializeSettings(vector)), vector);
+assert.equal(projectFingerprint(broadband), projectFingerprint({ ...broadband, incidentPolarization: 'vertical',
+  fieldComponent: 'y', combineReal: false, rows: broadband.rows.map(r => ({ ...r, efficiencyTE: r.efficiency })) }));
+assert.notEqual(projectFingerprint(vector), projectFingerprint({ ...vector, incidentPolarization: 'vertical' }));
+for (const bad of [{ fieldComponent: 'combined' }, { incidentPolarization: 'circular' }, { combineReal: 1 }, { normalizeBrightness: 'yes' },
+  { rows: vector.rows.map(r => ({ ...r, efficiencyTE: 'bad' })) }]) {
+  assert.throws(() => serializeSettings({ ...vector, ...bad }));
+}

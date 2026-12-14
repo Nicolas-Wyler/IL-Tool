@@ -1,5 +1,6 @@
 import { validExpression } from './expressions.js';
 import { numberText, setNumber } from './numbers.js';
+import { rowNames } from './parameter-inputs.js';
 export function cellRange(anchor, end) {
   return { top: Math.min(anchor.row, end.row), bottom: Math.max(anchor.row, end.row),
     left: Math.min(anchor.col, end.col), right: Math.max(anchor.col, end.col) };
@@ -7,6 +8,17 @@ export function cellRange(anchor, end) {
 
 export function parseCells(text) {
   return text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
+}
+
+// Older complete TSV rows have one efficiency. Mark current cell copies so a
+// six-column rectangle inside this table still pastes as a rectangle.
+const cellFormat = 'application/x-il-tool-cells';
+function pastedCells(clipboard, left = 0) {
+  const values = parseCells(clipboard.getData('text/plain'));
+  if (left === 0 && !clipboard.getData(cellFormat)) {
+    for (const row of values) if (row.length === 6) row.splice(4, 0, row[3]);
+  }
+  return values;
 }
 
 export function rowPasteAssignments(targets, sourceCount) {
@@ -51,8 +63,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     if (selecting) setSelectionMode(false);
     else { stopEditing(); anchor = end = null; clearRows(); paint(); }
   });
-  // Include read-only path lengths in grid navigation and cell copies, but
-  // leave the six editable/linked columns of the row clipboard unchanged.
+  // Include read-only path lengths in grid navigation and cell copies only.
   const cells = 'input[data-parameter], input[data-path]';
   const rows = () => [...body.rows].map(row => [...row.querySelectorAll(cells)]);
   const writable = input => input.dataset.derived !== 'true';
@@ -257,7 +268,6 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
   });
   const rowContext = event => table.contains(event.target)
     || !event.target.closest?.('input, textarea, select, [contenteditable=true]');
-  const names = () => rows()[0]?.filter(input => !input.hasAttribute('data-path')).map(input => input.name) ?? ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'];
   function removeSelected() {
     const selected = checkedRows();
     if (!selected.length) return;
@@ -280,8 +290,8 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
   }, true);
   function copyRows() {
     if (!checkedRows().length) return;
-    const values = checkedRows().map(rowValues), columns = names();
-    const text = values.map(row => columns.map(name => row[name]).join('\t')).join('\n');
+    const values = checkedRows().map(rowValues);
+    const text = values.map(row => rowNames.map(name => row[name]).join('\t')).join('\n');
     rowClipboard = { text, values }; rowInsertion = null; controls();
     navigator.clipboard?.writeText(text).catch(() => {});
   }
@@ -299,8 +309,8 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
   for (const type of ['copy', 'cut']) document.addEventListener(type, event => {
     if (!checkedRows().length || !rowContext(event) || !event.clipboardData) return;
     event.preventDefault(); event.stopPropagation(); stopEditing();
-    const values = checkedRows().map(rowValues), columns = names();
-    const text = values.map(row => columns.map(name => row[name]).join('\t')).join('\n');
+    const values = checkedRows().map(rowValues);
+    const text = values.map(row => rowNames.map(name => row[name]).join('\t')).join('\n');
     rowClipboard = { text, values }; controls();
     if (type === 'copy') rowInsertion = null;
     event.clipboardData.setData('text/plain', text);
@@ -313,17 +323,19 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     let copied = null;
     try {
       const data = JSON.parse(event.clipboardData.getData('application/x-il-tool-rows'));
-      if (Array.isArray(data) && data.length && data.every(row => row && names().every(name => typeof row[name] === 'string'
-          && (row[name].trim() === '' || validExpression(row[name]))))) copied = data;
+      if (Array.isArray(data) && data.length) {
+        const values = data.map(row => ({ efficiencyTE: row.efficiency, ...row }));
+        if (values.every(row => rowNames.every(name => typeof row[name] === 'string'
+            && (row[name].trim() === '' || validExpression(row[name]))))) copied = values;
+      }
     } catch {}
     if (!copied && rowClipboard?.text === text) copied = rowClipboard.values;
     const selected = checkedRows();
     if (!selected.length && !copied) return;
-    const values = parseCells(text);
+    const values = pastedCells(event.clipboardData);
     event.preventDefault(); event.stopPropagation(); stopEditing();
-    const columns = names();
     const incoming = copied ?? values.map(values => ({
-      ...Object.fromEntries(columns.map((name, i) => [name, values[i]?.trim() ?? ''])),
+      ...Object.fromEntries(rowNames.map((name, i) => [name, values[i]?.trim() ?? ''])),
       manualPhase: true, manualRadius: true
     }));
     if (copied && selecting) {
@@ -356,6 +368,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     const text = grid.slice(range.top, range.bottom + 1).map(cells =>
       cells.slice(range.left, range.right + 1).map(input => numberText(input)).join('\t')).join('\n');
     event.clipboardData.setData('text/plain', text);
+    event.clipboardData.setData(cellFormat, '1');
     if (type === 'cut') clear();
   });
   table.addEventListener('paste', event => {
@@ -367,8 +380,8 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
       stopEditing(); select(end);
     }
     event.preventDefault();
-    const values = parseCells(text);
     const range = cellRange(anchor, end);
+    const values = pastedCells(event.clipboardData, range.left);
     let bottom = range.top + values.length - 1;
     let right = Math.min(rows()[0].length - 1, range.left + Math.max(...values.map(row => row.length)) - 1);
     const single = values.length === 1 && values[0].length === 1;

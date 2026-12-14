@@ -1,18 +1,22 @@
 import { numberValue, setNumber } from './numbers.js';
-export const APP_VERSION = '1.4.1';
+export const APP_VERSION = '1.5.0';
 export const DEFAULT_RESOLUTION = 640;
 export const DEFAULT_SAMPLES = 257;
+export const DEFAULT_POSITIONS = 100;
+export const validPositions = value => Number.isInteger(value) && value >= 1 && value <= 10001;
 export const DEFAULT_PHASE_SEED = 35;
 export const validPhaseSeed = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 export const validResolution = value => Number.isInteger(value) && value >= 1 && value <= 4096;
 export const validSamples = value => Number.isInteger(value) && value >= 1 && value <= 10001;
 
-export function setupPreferences({ getResolution, setResolution, getSamples, setSamples, getSeed, setSeed, resetProgram }) {
+export function setupPreferences({ getResolution, setResolution, getSamples, setSamples, getSeed, setSeed, getPositions, setPositions, resetProgram }) {
   const dialog = document.querySelector('#app-settings');
   const resolution = document.querySelector('#export-resolution');
   const samples = document.querySelector('#wavelength-samples');
+  const positions = document.querySelector('#sweep-positions');
   const seed = document.querySelector('#phase-seed');
   function refresh() {
+    setNumber(positions, getPositions());
     setNumber(seed, getSeed());
     setNumber(resolution, getResolution());
     setNumber(samples, getSamples());
@@ -31,6 +35,11 @@ export function setupPreferences({ getResolution, setResolution, getSamples, set
     const value = numberValue(samples);
     if (validSamples(value)) setSamples(value);
     else setNumber(samples, getSamples());
+  });
+  positions.addEventListener('change', () => {
+    const value = numberValue(positions);
+    if (validPositions(value)) setPositions(value);
+    else setNumber(positions, getPositions());
   });
   seed.addEventListener('change', () => {
     const value = numberValue(seed);

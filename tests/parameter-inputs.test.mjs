@@ -69,3 +69,8 @@ assert.equal(resolveProject(inputs).spreadPercent, '0');
 assert.equal(resolveProject({ ...inputs, spreadPercent: '2*(1+var)' }).spreadPercent, '2.5');
 assert.equal(inRange('spreadPercent', 0), true);
 assert.equal(inRange('spreadPercent', -1), false);
+
+assert.equal(resolveProject(inputs).rows[0].efficiencyTE, '0.75');
+assert.equal(resolveProject({ ...inputs, rows: [{ ...inputs.rows[0], efficiencyTE: 'var*2' }] }).rows[0].efficiencyTE, '0.5');
+assert.ok(inRange('efficiencyTE', 0, 10) && inRange('efficiencyTE', 1, 10));
+for (const value of [-.1, 1.1, NaN]) assert.equal(inRange('efficiencyTE', value, 10), false);

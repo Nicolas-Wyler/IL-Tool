@@ -48,24 +48,38 @@ export function spectrumFor(waves, wavelength, spreadPercent, count, gapUm) {
   // at the long-wavelength edge. Warn before the sampling can alias fringes.
   const slope = high > low ? (1 / cosine(high, upper) - 1 / cosine(low, upper)) / upper ** 2 : 0;
   const minSamples = Math.ceil(4 * radius * gapUm * 1000 * slope);
-  // Equal |θ| or zero gap gives the same intensity for every wavelength.
-  const needsAverage = count > 1 && radius > 0 && high > low && gapUm > 0;
+  // Even at equal pitch or zero gap the TM direction varies with λ.
+  const changingDirection = waves.some(w => w.polarization?.tm && w.theta !== 0);
+  const needsAverage = count > 1 && radius > 0 && (changingDirection || high > low && gapUm > 0);
   return { fwhm, minSamples, needsAverage, samples: wavelengthSamples(wavelength, fwhm, count) };
 }
 
-// Fixed gratings give k_parallel = ±2π/p at every wavelength. Only the
-// longitudinal phase changes. Rationalizing k_z(a) - k_z(b) avoids subtracting
-// two large propagation phases when the two pitches are nearly equal.
-function pairAverage(a, b, lambda0, gapNm, samples) {
-  if (a === b || gapNm === 0) return { re: 1, im: 0 };
-  const numerator = TAU * (b - a) * (b + a);
-  const difference = lambda => numerator * lambda / (cosine(a, lambda) + cosine(b, lambda));
-  const center = difference(lambda0);
+// +z points from mask to wafer. At each wavelength enforce E · k = 0:
+// TE stays along the grooves, TM tilts in the diffraction plane. Signed
+// projections preserve relative phases for waves traveling in opposite orders.
+export function fieldVector(wave, lambda) {
+  const p = wave.polarization;
+  if (!p) return [wave.amplitude, 0, 0];
+  const { ux, uy, signedFrequency, te, tm } = p;
+  const longitudinal = tm * signedFrequency * lambda;
+  const transverse = tm * cosine(signedFrequency, lambda);
+  return [transverse * ux - te * uy, transverse * uy + te * ux, -longitudinal];
+}
+
+// Fixed gratings give k_parallel = ±2π/p at every wavelength. Rationalize
+// k_z(a) - k_z(b) to avoid subtracting two large propagation phases.
+function pairAverage(a, b, gapNm, samples) {
+  const numerator = TAU * (b.f - a.f) * (b.f + a.f);
+  const difference = lambda => numerator * lambda / (cosine(a.f, lambda) + cosine(b.f, lambda));
+  const center = difference(a.wavelength);
   let re = 0, im = 0;
   for (const { wavelength, weight } of samples) {
     const phase = gapNm * (difference(wavelength) - center);
-    re += weight * Math.cos(phase);
-    im += weight * Math.sin(phase);
+    // The TE and TM axes of different gratings need not be orthogonal.
+    const u = fieldVector(a, wavelength), v = fieldVector(b, wavelength);
+    const overlap = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    re += weight * overlap * Math.cos(phase);
+    im += weight * overlap * Math.sin(phase);
   }
   return { re, im };
 }
@@ -74,8 +88,8 @@ function pairAverage(a, b, lambda0, gapNm, samples) {
 // so its spectral average needs to be calculated only once for the whole image.
 export function fillSpectralIntensity(output, width, height, bounds, waves, gapUm, samples) {
   const active = waves.filter(wave => wave.amplitude > 0).map(wave => ({
-    ...inPlaneWavevector(wave), f: frequency(wave), wavelength: wave.wavelength,
-    phase: wrapDegrees(wave.phase) * Math.PI / 180, amplitude: wave.amplitude
+    ...wave, ...inPlaneWavevector(wave), f: frequency(wave),
+    phase: wrapDegrees(wave.phase) * Math.PI / 180
   }));
   const du = bounds.width / width, dv = bounds.width / height;
   const x0 = bounds.x + (du - bounds.width) / 2, y0 = bounds.y + (bounds.width - dv) / 2;
@@ -84,10 +98,11 @@ export function fillSpectralIntensity(output, width, height, bounds, waves, gapU
     const a = active[i];
     for (let j = 0; j < i; j++) {
       const b = active[j];
-      const { re, im } = pairAverage(a.f, b.f, a.wavelength, gapUm * 1000, samples);
+      const { re, im } = pairAverage(a, b, gapUm * 1000, samples);
       const ku = a.ku - b.ku, kv = a.kv - b.kv;
       const origin = ku * x0 + kv * y0 + a.phase - b.phase + Math.atan2(im, re);
-      const amplitude = 2 * a.amplitude * b.amplitude * Math.hypot(re, im);
+      const amplitude = 2 * Math.hypot(re, im);
+      if (amplitude === 0) continue;
       addPlaneWave(output, null, width, height, ku * du, kv * dv, origin, amplitude);
     }
   }
@@ -105,12 +120,13 @@ export function sourcePhases(samples, seed) {
   });
 }
 
-// For a fixed grating, every wavelength has the same transverse wavevector.
-// Sum the complex temporal coefficients once per pitch, then rasterize the
-// resulting plane waves. The input phase already includes propagation at λ₀.
-export function fillSnapshot(real, imaginary, width, height, bounds, waves, gapUm, samples, phases, timeSeconds) {
+// At a fixed pitch all bins have the same transverse wavevector. Sum
+// the selected component over wavelengths before rasterizing each grating.
+export function fillSnapshot(real, imaginary, width, height, bounds, waves, gapUm, samples, phases, timeSeconds, component = 'x') {
+  const axis = { x: 0, y: 1, z: 2 }[component];
   if (samples.length === 1) {
-    fillSuperposition(real, imaginary, width, height, bounds.width, timeSeconds, waves, bounds.x, bounds.y);
+    const projected = waves.map(w => ({ ...w, amplitude: fieldVector(w, w.wavelength)[axis] }));
+    fillSuperposition(real, imaginary, width, height, bounds.width, timeSeconds, projected, bounds.x, bounds.y);
     return;
   }
   const coefficients = new Map();
@@ -118,32 +134,51 @@ export function fillSnapshot(real, imaginary, width, height, bounds, waves, gapU
     if (!wave.amplitude) return wave;
     const f = frequency(wave);
     if (!coefficients.has(f)) {
-      const center = wave.wavelength;
-      const kz0 = cosine(f, center) / center;
-      let re = 0, im = 0;
+      const kz0 = cosine(f, wave.wavelength) / wave.wavelength;
+      const bins = new Float64Array(samples.length * 2);
       for (let j = 0; j < samples.length; j++) {
         const { wavelength, weight } = samples[j];
         const deltaKz = TAU * (cosine(f, wavelength) / wavelength - kz0);
         const phase = phases[j] + gapUm * 1000 * deltaKz - TAU * LIGHT_SPEED * timeSeconds / (wavelength * 1e-9);
-        const amplitude = Math.sqrt(weight);
-        re += amplitude * Math.cos(phase);
-        im += amplitude * Math.sin(phase);
+        bins[2 * j] = Math.sqrt(weight) * Math.cos(phase);
+        bins[2 * j + 1] = Math.sqrt(weight) * Math.sin(phase);
       }
-      coefficients.set(f, { amplitude: Math.hypot(re, im), phase: Math.atan2(im, re) * 180 / Math.PI });
+      coefficients.set(f, bins);
     }
-    const coefficient = coefficients.get(f);
-    return { ...wave, amplitude: wave.amplitude * coefficient.amplitude, phase: wrapDegrees(wave.phase) + coefficient.phase };
+    const bins = coefficients.get(f);
+    let re = 0, im = 0;
+    for (let j = 0; j < samples.length; j++) {
+      const value = fieldVector(wave, samples[j].wavelength)[axis];
+      re += value * bins[2 * j];
+      im += value * bins[2 * j + 1];
+    }
+    return { ...wave, amplitude: Math.hypot(re, im), phase: wrapDegrees(wave.phase) + Math.atan2(im, re) * 180 / Math.PI };
   });
   fillSuperposition(real, imaginary, width, height, bounds.width, 0, effective, bounds.x, bounds.y);
 }
 
-// Equal pitches or zero gap give identical single-wavelength intensities.
-// Their instantaneous sum can still beat, so keep the exposure separate.
-export function fillExposure(output, scratch, width, height, bounds, waves, gapUm, spectrum) {
+// Squared norm of the instantaneous real electric field. Each component shares the same
+// source phases and physical time. There is no scalar phase of this sum.
+export function fillRealSquared(output, real, imaginary, width, height, bounds, waves, gapUm, samples, phases, timeSeconds) {
+  output.fill(0);
+  for (const component of ['x', 'y', 'z']) {
+    fillSnapshot(real, imaginary, width, height, bounds, waves, gapUm, samples, phases, timeSeconds, component);
+    for (let i = 0; i < output.length; i++) output[i] += real[i] ** 2;
+  }
+}
+
+// Intensity includes all three components regardless of the selected view.
+// At one wavelength use three linear sums instead of enumerating all pairs.
+export function fillExposure(output, scratch, width, height, bounds, waves, gapUm, spectrum, real = null) {
   if (spectrum.needsAverage) {
     fillSpectralIntensity(output, width, height, bounds, waves, gapUm, spectrum.samples);
-  } else {
-    fillSuperposition(output, scratch, width, height, bounds.width, 0, waves, bounds.x, bounds.y);
-    for (let i = 0; i < output.length; i++) output[i] = output[i] ** 2 + scratch[i] ** 2;
+    return;
+  }
+  real ??= new Float64Array(output.length);
+  output.fill(0);
+  for (let axis = 0; axis < 3; axis++) {
+    const projected = waves.map(w => ({ ...w, amplitude: fieldVector(w, w.wavelength)[axis] }));
+    fillSuperposition(real, scratch, width, height, bounds.width, 0, projected, bounds.x, bounds.y);
+    for (let i = 0; i < output.length; i++) output[i] += real[i] ** 2 + scratch[i] ** 2;
   }
 }

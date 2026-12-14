@@ -41,6 +41,8 @@ export function setupViewport(surface, { widthInput, getWidth, recenter, minZoom
   const hint = document.createElement('div'); hint.className = 'zoom-hint'; hint.setAttribute('aria-hidden', 'true');
   hint.textContent = 'Use Cmd/Ctrl + mouse wheel to zoom';
   surface.append(home, scale, hint);
+  const normalize = surface.querySelector('.normalize-control');
+  const controls = normalize ? [home, normalize] : [home];
   let hintTimer, homeTimer;
   const hideHome = () => {
     if (drag || touch || motion !== null || wheelTimer !== null) { homeTimer = setTimeout(hideHome, 650); return; }
@@ -51,6 +53,7 @@ export function setupViewport(surface, { widthInput, getWidth, recenter, minZoom
     homeTimer = setTimeout(hideHome, 650);
   };
   surface.addEventListener('pointerenter', showHome);
+  normalize?.addEventListener('change', showHome);
   const baseWidth = () => getWidth ? getWidth() : numberValue(widthInput);
   const bounds = () => ({ width: baseWidth() / view.zoom, x: view.x, y: view.y });
   const centered = () => {
@@ -136,7 +139,7 @@ export function setupViewport(surface, { widthInput, getWidth, recenter, minZoom
   }, { passive: false });
   surface.addEventListener('contextmenu', event => event.preventDefault());
   surface.addEventListener('pointerdown', event => {
-    if (event.pointerType === 'touch' || ![0, 2].includes(event.button) || event.target.closest('button')) return;
+    if (event.pointerType === 'touch' || ![0, 2].includes(event.button) || event.target.closest('button, .normalize-control')) return;
     event.preventDefault(); cancelMotion();
     const rect = surface.getBoundingClientRect(), { width } = bounds();
     if (!Number.isFinite(width) || width <= 0) return;
@@ -146,9 +149,10 @@ export function setupViewport(surface, { widthInput, getWidth, recenter, minZoom
   });
   surface.addEventListener('pointermove', event => {
     if (!drag || drag.pointer !== event.pointerId) {
-      const rect = home.getBoundingClientRect();
-      if (event.pointerType !== 'touch' && event.clientX >= rect.left && event.clientX <= rect.right
-          && event.clientY >= rect.top && event.clientY <= rect.bottom) showHome();
+      if (event.pointerType !== 'touch' && controls.some(control => {
+        const rect = control.getBoundingClientRect();
+        return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+      })) showHome();
       return;
     }
     const dt = Math.max(8, event.timeStamp - drag.time);
@@ -179,7 +183,7 @@ export function setupViewport(surface, { widthInput, getWidth, recenter, minZoom
     surface.classList.add('panning'); showHome();
   };
   surface.addEventListener('touchstart', event => {
-    if (event.target.closest('button')) return;
+    if (event.target.closest('button, .normalize-control')) return;
     if (event.touches.length !== 2 && !(event.touches.length === 1 && performance.now() < oneFingerUntil)) return;
     event.preventDefault(); oneFingerUntil = Infinity; beginTouch(event);
   }, { passive: false });

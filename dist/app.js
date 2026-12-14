@@ -3,7 +3,7 @@ import { setupPageControls } from './page-controls.js';
 import { colorAt, makePalette, needsPaletteRepair, validColor } from './palette.js';
 import { setupTableLayout } from './table-layout.js';
 import { setupExport } from './exports.js';
-import { setupPreferences, DEFAULT_RESOLUTION, validResolution, DEFAULT_SAMPLES, validSamples, DEFAULT_PHASE_SEED, validPhaseSeed } from './preferences.js';
+import { setupPreferences, DEFAULT_RESOLUTION, validResolution, DEFAULT_SAMPLES, validSamples, DEFAULT_PHASE_SEED, validPhaseSeed, DEFAULT_POSITIONS, validPositions } from './preferences.js';
 import { setupFileControls } from './settings.js';
 import { numberText, numberValue, setNumber, formatNumbers, setupNumbers, setVariable, expressionValue } from './numbers.js';
 import { createHistory, parameterSnapshot } from './history.js';
@@ -14,8 +14,8 @@ import { setupTable } from './table.js';
 import { pathLengthUm } from './grating-geometry.js';
 import { setupGratings } from './gratings.js';
 import { setupUpdates } from './updates.js';
-import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhases } from './spectrum.js';
-import { LIGHT_SPEED, colorField, intensityLabel, intensityMax } from './field.js';
+import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhases, fillRealSquared } from './spectrum.js';
+import { LIGHT_SPEED, colorField, exposureStats, intensityLabel, intensityMax } from './field.js';
 
 import { reconcileRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
 
@@ -27,11 +27,32 @@ const wavelengthInput = document.querySelector('#wavelength');
 const spreadInput = document.querySelector('#delta-wavelength');
 const coherenceInput = document.querySelector('#coherence-length');
 const spectrumStatus = document.querySelector('#spectrum-status');
+const contrast = document.querySelector('#contrast');
+function showContrast(stats) {
+  contrast.value = stats?.contrast == null ? '—' : stats.contrast.toFixed(5);
+  contrast.parentElement.title = 'Raw |Ẽ|² in this view · (max − min) / (max + min)'
+    + (stats ? ` · min ${Number(stats.min.toPrecision(7))} · max ${Number(stats.max.toPrecision(7))}` : '');
+}
 const workingDistance = document.querySelector('#working-distance');
 const gratingWidth = document.querySelector('#grating-width');
 const projectName = document.querySelector('#project-name');
 const modeSwitch = document.querySelector('#edit-mode');
 const view = document.querySelector('#view');
+const component = document.querySelector('#field-component');
+const normalize = document.querySelector('#normalize');
+const incident = document.querySelector('#incident-polarization');
+const combinedOption = component.querySelector('[value="combined"]');
+let fieldComponent = 'y', combineReal = false;
+function refreshComponent() {
+  const exposure = view.value === 'intensity';
+  const realView = view.value === 'realSquared';
+  combinedOption.hidden = !realView && !exposure;
+  combinedOption.disabled = !realView;
+  component.disabled = exposure;
+  normalize.disabled = view.value === 'phase';
+  component.value = exposure || realView && combineReal ? 'combined' : fieldComponent;
+  component.title = exposure ? 'Intensity combines x, y and z' : 'Electric field component';
+}
 const play = document.querySelector('#play');
 const slower = document.querySelector('#slower');
 const faster = document.querySelector('#faster');
@@ -40,10 +61,13 @@ const context = canvas.getContext('2d', { alpha: false });
 const pixels = context.createImageData(canvas.width, canvas.height);
 const real = new Float64Array(canvas.width * canvas.height);
 const imaginary = new Float64Array(canvas.width * canvas.height);
+const exposure = new Float64Array(canvas.width * canvas.height);
+const combined = new Float64Array(canvas.width * canvas.height);
 let fieldViewport, parameters, gratings, table, history;
 setupNumbers();
 let timeSeconds = 0, running = false, lastFrame = null, frameId = null, playbackSpeed = 1;
 let nextWaveId = 1, editMode = 'wave';
+let sweepPositions = DEFAULT_POSITIONS;
 let exportResolution = DEFAULT_RESOLUTION, sampleCount = DEFAULT_SAMPLES, phaseSeed = DEFAULT_PHASE_SEED;
 const slider = document.querySelector('#var-slider');
 const varControl = document.querySelector('#var-control');
@@ -248,7 +272,7 @@ function showSpectrum(spectrum) {
 function readParameters() {
   const rows = evaluatedRows();
   const wavelength = numberValue(wavelengthInput), gap = numberValue(workingDistance);
-  const waves = rows.map(row => waveFromRow(row, wavelength));
+  const waves = rows.map(row => waveFromRow(row, wavelength, incident.value));
   const resolved = validInputs && rows.every(row => rowNames.every(name => name === 'pitch' && row.theta !== '' && Number(row.theta) === 0
     || row[name] !== '' && Number.isFinite(Number(row[name]))));
   const spread = numberValue(spreadInput);
@@ -258,17 +282,20 @@ function readParameters() {
   if (spectrum?.error) spreadInput.setAttribute('aria-invalid', 'true');
   showSpectrum(spectrum);
   const valid = resolved && !spectrum.error;
+  refreshComponent();
   play.disabled = !valid || rows.length === 0 || view.value === 'intensity';
   if (play.disabled) stop();
   plots.classList.toggle('invalid-parameters', !valid);
   if (!valid) {
     parameters = null;
+    showContrast(null);
     context.clearRect(0, 0, canvas.width, canvas.height);
     canvas.setAttribute('aria-label', 'Empty field');
     return false;
   }
   const amplitude = waves.reduce((sum, wave) => sum + wave.amplitude, 0);
-  parameters = { waves, spectrum, gap, phases: sourcePhases(spectrum.samples, phaseSeed), ceiling: Math.max(1, amplitude ** 2) };
+  const ceiling = Math.max(1, amplitude ** 2);
+  parameters = { waves, spectrum, gap, phases: sourcePhases(spectrum.samples, phaseSeed), ceiling };
   return true;
 }
 function render() {
@@ -278,20 +305,30 @@ function render() {
   fieldViewport.refresh();
   const bounds = fieldViewport.bounds();
   const spectral = spectrum.samples.length > 1;
-  const average = mode === 'intensity' && spectral;
-  if (average) {
-    fillExposure(real, imaginary, canvas.width, canvas.height, bounds, waves, gap, spectrum);
-  } else {
-    fillSnapshot(real, imaginary, canvas.width, canvas.height, bounds, waves, gap, spectrum.samples, phases, timeSeconds);
+  const total = component.value === 'combined';
+  // The exposure changes with the optics and viewport, never with animation time.
+  const cached = parameters.exposureBounds;
+  if (!cached || cached.x !== bounds.x || cached.y !== bounds.y || cached.width !== bounds.width) {
+    fillExposure(exposure, imaginary, canvas.width, canvas.height, bounds, waves, gap, spectrum, real);
+    parameters.exposureBounds = bounds;
+    showContrast(exposureStats(exposure));
   }
-  colorField(real, imaginary, mode, ceiling, pixels.data, average ? real : null, spectral);
+  if (mode === 'realSquared' && total) {
+    fillRealSquared(combined, real, imaginary, canvas.width, canvas.height, bounds, waves, gap, spectrum.samples, phases, timeSeconds);
+  } else if (mode !== 'intensity') {
+    fillSnapshot(real, imaginary, canvas.width, canvas.height, bounds, waves, gap, spectrum.samples, phases, timeSeconds, fieldComponent);
+  }
+  colorField(real, imaginary, mode, ceiling, pixels.data, exposure, spectral, {
+    normalize: normalize.checked, realTotal: mode === 'realSquared' && total ? combined : null
+  });
   context.putImageData(pixels, 0, 0);
-  document.querySelector('#intensity-max').textContent = intensityMax(mode, spectral);
+  document.querySelector('#intensity-max').textContent = intensityMax(mode, spectral, normalize.checked);
   canvas.parentElement.dataset.view = mode;
-  document.querySelector('#intensity-label').textContent = intensityLabel(mode, spectral);
+  document.querySelector('#intensity-label').textContent = intensityLabel(mode, spectral, component.value, normalize.checked);
   document.querySelector('#brightness-legend').hidden = mode === 'phase';
+  document.querySelector('#phase-label').textContent = 'Phase · ' + component.value;
   document.querySelector('#phase-legend').hidden = mode === 'intensity' || mode === 'realSquared';
-  canvas.setAttribute('aria-label', `${view.selectedOptions[0].textContent} heatmap, ${bounds.width} nm square, ${parameters.waves.length} waves`);
+  canvas.setAttribute('aria-label', `${view.selectedOptions[0].textContent} ${component.value} heatmap, ${bounds.width} nm square, ${parameters.waves.length} waves`);
 }
 
 function tick(now) {
@@ -353,7 +390,8 @@ function addWave(saved) {
     const label = row.querySelector(`label[for="${input.id}"]`);
     input.id = `${input.name}-${id}`;
     label.htmlFor = input.id;
-    if (saved[input.name] !== undefined) setNumber(input, saved[input.name]);
+    const value = input.name === 'efficiencyTE' ? saved.efficiencyTE ?? saved.efficiency : saved[input.name];
+    if (value !== undefined) setNumber(input, value);
   }
   const color = row.querySelector('.row-color');
   color.id = color.name = `color-${id}`;
@@ -401,7 +439,17 @@ form.addEventListener('change', event => {
     event.target.defaultValue = event.target.value; event.target.closest('tr').dataset.manualColor = 'true'; update();
   }
 });
+normalize.addEventListener('change', render);
 view.addEventListener('change', () => { if (readParameters()) render(); });
+component.addEventListener('change', () => {
+  if (view.value === 'realSquared') combineReal = component.value === 'combined';
+  if (component.value !== 'combined') fieldComponent = component.value;
+  if (readParameters()) render();
+});
+incident.addEventListener('change', () => {
+  fieldComponent = incident.value === 'vertical' ? 'y' : 'x';
+  update();
+});
 document.addEventListener('visibilitychange', () => { lastFrame = null; });
 function syncSelection() {
   for (const row of waveList.children) {
@@ -410,7 +458,7 @@ function syncSelection() {
   }
 }
 fieldViewport = setupViewport(document.querySelector('.field-surface'), {
-  getWidth: () => interferenceWidth(evaluatedRows().map(row => waveFromRow(row, numberValue(wavelengthInput))), numberValue(wavelengthInput)), elasticZoom: true, unit: 'nm', render
+  getWidth: () => interferenceWidth(evaluatedRows().map(row => waveFromRow(row, numberValue(wavelengthInput), incident.value)), numberValue(wavelengthInput)), elasticZoom: true, unit: 'nm', render
 });
 table = setupTable(document.querySelector('#wave-table'), {
   rowValues: captureRow,
@@ -429,7 +477,9 @@ table = setupTable(document.querySelector('#wave-table'), {
     recolorRows(); syncSelection();
   }
 });
-gratings = setupGratings({ isValid: () => Boolean(parameters), getRows: () => evaluatedRows().map(row => ({ ...row, gratingAzimuth: gratingAzimuth(row) })) });
+gratings = setupGratings({ isValid: () => Boolean(parameters), getRows: () => evaluatedRows().map((row, i) => ({
+  ...row, gratingAzimuth: gratingAzimuth(row), efficiency: parameters?.waves[i]?.efficiency ?? 0
+})) });
 const state = {
   capture: () => ({
     schemaVersion: 3, autoFramingVersion: 1, paletteVersion: 1, presetVersion: DEFAULT_PRESET, rows: captureRows(), editMode,
@@ -438,15 +488,20 @@ const state = {
       .flatMap((field, i) => field.hasAttribute('aria-invalid') ? [i] : []) }),
     wavelength: numberText(wavelengthInput), spreadPercent: numberText(spreadInput), wavelengthSamples: sampleCount, phaseSeed,
     workingDistance: numberText(workingDistance), gratingWidth: numberText(gratingWidth),
+    incidentPolarization: incident.value, fieldComponent, combineReal, normalizeBrightness: normalize.checked,
     view: view.value, fieldViewport: fieldViewport.capture(),
     layoutViewport: gratings.capture().viewport,
-    timeSeconds, playbackSpeed, running, exportResolution, projectName: projectName.value,
+    timeSeconds, playbackSpeed, running, exportResolution, sweepPositions, projectName: projectName.value,
     projectSavedFingerprint: projectName.dataset.savedFingerprint ?? null, selectionMode: table?.isSelecting() ?? false
   }),
   restore: saved => {
     saved = normalizeLinkedState(saved);
     if (!saved) return;
     stop();
+    incident.value = saved.incidentPolarization === 'horizontal' ? 'horizontal' : 'vertical';
+    combineReal = saved.combineReal === true;
+    normalize.checked = saved.normalizeBrightness === true;
+    fieldComponent = ['x', 'y', 'z'].includes(saved.fieldComponent) ? saved.fieldComponent : incident.value === 'vertical' ? 'y' : 'x';
     setSlider(saved.varValue ?? .5);
     setNumber(wavelengthInput, saved.wavelength ?? '3.1');
     setNumber(spreadInput, saved.spreadPercent ?? '0');
@@ -459,9 +514,12 @@ const state = {
     editMode = saved.editMode;
     waveList.replaceChildren(); nextWaveId = 1;
     saved.rows.forEach(addWave);
-    // The new spread field follows wavelength at index 1 in the form.
-    const indices = saved.spreadPercent === undefined && Array.isArray(saved.invalidFields)
-      ? saved.invalidFields.map(i => i > 0 ? i + 1 : i) : saved.invalidFields;
+    // Preserve invalid older drafts across insertion of spread and the TE cells.
+    const indices = (Array.isArray(saved.invalidFields) ? saved.invalidFields : []).map(index => {
+      const i = saved.spreadPercent === undefined && index > 0 ? index + 1 : index;
+      if (saved.rows[0]?.efficiencyTE !== undefined || i < 4) return i;
+      return i + Math.floor((i - 4 + 2) / 6);
+    });
     restoreInvalidFields(form, indices);
     syncRows();
     if (saved.paletteVersion !== 1 || needsPaletteRepair(saved.rows)) recolorRows(true);
@@ -474,6 +532,8 @@ const state = {
     projectName.value = saved.projectName ?? 'Untitled';
     exportResolution = validResolution(saved.exportResolution) ? saved.exportResolution : DEFAULT_RESOLUTION;
     setNumber(document.querySelector('#export-resolution'), exportResolution);
+    sweepPositions = validPositions(saved.sweepPositions) ? saved.sweepPositions : DEFAULT_POSITIONS;
+    setNumber(document.querySelector('#sweep-positions'), sweepPositions);
     projectName.dataset.savedFingerprint = saved.projectSavedFingerprint ?? '';
     table.setSelectionMode(saved.selectionMode ?? false, false);
     update(); table.refresh(); syncSelection(); formatNumbers();
@@ -513,6 +573,7 @@ const projectControls = setupFileControls({ capture: state.capture, restore: sav
 setupExport({ capture: state.capture, fieldBounds: () => fieldViewport.bounds(), maskBounds: gratings.exportBounds, valid: readParameters,
   prepare: projectControls.ensureProjectName, onExport: projectControls.markSaved });
 setupPreferences({
+  getPositions: () => sweepPositions, setPositions: value => { sweepPositions = value; },
   getResolution: () => exportResolution, setResolution: value => { exportResolution = value; },
   getSamples: () => sampleCount, setSamples: value => {
     sampleCount = value;
@@ -526,7 +587,7 @@ setupPreferences({
     history.checkpoint();
     const current = state.capture();
     state.restore({ ...initialProgram, projectName: current.projectName, projectSavedFingerprint: current.projectSavedFingerprint,
-      exportResolution: current.exportResolution, wavelengthSamples: current.wavelengthSamples, phaseSeed: current.phaseSeed });
+      exportResolution: current.exportResolution, sweepPositions: current.sweepPositions, wavelengthSamples: current.wavelengthSamples, phaseSeed: current.phaseSeed });
     history.checkpoint(); document.dispatchEvent(new Event('viewchange'));
   }
 });
