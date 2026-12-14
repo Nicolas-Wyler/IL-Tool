@@ -248,7 +248,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
       else tabMove(event.shiftKey);
     } else if (event.key === 'F2') {
       event.preventDefault(); edit(end);
-    } else if (!command && !event.altKey && event.key.length === 1 && /[0-9a-zA-Z.+*\/-]/.test(event.key)) {
+    } else if (!command && !event.altKey && event.key.length === 1 && /[0-9a-zA-Z.()+*\/-]/.test(event.key)) {
       edit(end, '');
     }
   });
