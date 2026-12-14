@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { gratingSquare, rowGeometry } from '../dist/grating-geometry.js';
+import { pathLengthUm, gratingSquare, rowGeometry } from '../dist/grating-geometry.js';
 import { maskBounds } from '../dist/framing.js';
 import { normalizeGratingState } from '../dist/gratings.js';
 
@@ -54,3 +54,7 @@ assert.deepEqual(normalizeGratingState(current), current);
 const colored = { ...current, rows: [['120', '.5', '-450', '#23abff']], viewport: { zoom: 2, x: 100, y: -50 } };
 assert.deepEqual(normalizeGratingState(colored), colored);
 console.log('Passed: radial offset, nm/µm units, azimuth and rotation, side lengths, invalid diffraction orders, and view-unit migration.');
+
+assert.equal(pathLengthUm(4, 3), 5);
+assert.equal(pathLengthUm(2000, 0), 2000);
+assert.ok(Number.isNaN(pathLengthUm(-1, 0)));

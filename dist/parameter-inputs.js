@@ -1,7 +1,7 @@
 import { expressionValue, numberText, setNumber } from './numbers.js';
 
 export const rowNames = ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'];
-const masterNames = ['wavelength', 'workingDistance', 'gratingWidth'];
+const masterNames = ['wavelength', 'spreadPercent', 'workingDistance', 'gratingWidth'];
 export const partner = { theta: 'pitch', pitch: 'theta', phase: 'radius', radius: 'phase' };
 
 // Independent inputs can share var. Check each grating separately, including
@@ -22,7 +22,7 @@ export function resolveRow(row, value) {
   return { ...row, ...resolved(row, rowNames, value) };
 }
 export function resolveProject(project) {
-  return { ...project, ...resolved(project, masterNames, project.varValue),
+  return { ...project, ...resolved({ spreadPercent: '0', ...project }, masterNames, project.varValue),
     rows: project.rows.map(row => resolveRow(row, project.varValue)) };
 }
 
@@ -30,7 +30,7 @@ export function inRange(name, value, wavelength) {
   if (!Number.isFinite(value)) return false;
   switch (name) {
     case 'wavelength': case 'gratingWidth': return value > 0;
-    case 'workingDistance': case 'radius': return value >= 0;
+    case 'spreadPercent': case 'workingDistance': case 'radius': return value >= 0;
     case 'pitch': return value > 0 && (!Number.isFinite(wavelength) || value > wavelength);
     case 'theta': return Math.abs(value) < 90;
     case 'efficiency': return value >= 0 && value <= 1;

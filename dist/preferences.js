@@ -1,14 +1,21 @@
 import { numberValue, setNumber } from './numbers.js';
-export const APP_VERSION = '1.3.2';
+export const APP_VERSION = '1.4.0';
 export const DEFAULT_RESOLUTION = 640;
+export const DEFAULT_SAMPLES = 257;
 export const validResolution = value => Number.isInteger(value) && value >= 1 && value <= 4096;
+export const validSamples = value => Number.isInteger(value) && value >= 1 && value <= 10001;
 
-export function setupPreferences({ getResolution, setResolution, resetProgram }) {
+export function setupPreferences({ getResolution, setResolution, getSamples, setSamples, resetProgram }) {
   const dialog = document.querySelector('#app-settings');
   const resolution = document.querySelector('#export-resolution');
+  const samples = document.querySelector('#wavelength-samples');
+  function refresh() {
+    setNumber(resolution, getResolution());
+    setNumber(samples, getSamples());
+  }
   document.querySelector('#app-version').textContent = `Version ${APP_VERSION}`;
   document.querySelector('#open-settings').addEventListener('click', () => {
-    setNumber(resolution, getResolution()); dialog.showModal(); document.body.classList.add('settings-open');
+    refresh(); dialog.showModal(); document.body.classList.add('settings-open');
   });
   document.querySelector('#close-settings').addEventListener('click', () => dialog.close());
   document.querySelector('#reset-program').addEventListener('click', () => { resetProgram(); dialog.close(); });
@@ -16,7 +23,12 @@ export function setupPreferences({ getResolution, setResolution, resetProgram })
     const value = numberValue(resolution);
     if (validResolution(value)) setResolution(value);
   });
+  samples.addEventListener('change', () => {
+    const value = numberValue(samples);
+    if (validSamples(value)) setSamples(value);
+    else setNumber(samples, getSamples());
+  });
   dialog.addEventListener('close', () => {
-    setNumber(resolution, getResolution()); document.body.classList.remove('settings-open');
+    refresh(); document.body.classList.remove('settings-open');
   });
 }

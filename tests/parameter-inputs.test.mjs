@@ -64,3 +64,8 @@ for (const name of ['efficiency', 'azimuth', 'gratingWidth']) assert.deepEqual(b
 for (const name of ['pitch', 'phase', 'radius']) assert.deepEqual(blockedBy(name), [first]);
 for (const name of ['workingDistance', 'wavelength']) assert.deepEqual(blockedBy(name), [first, second]);
 console.log('Passed: invalid entries block only dependent row calculations.');
+
+assert.equal(resolveProject(inputs).spreadPercent, '0');
+assert.equal(resolveProject({ ...inputs, spreadPercent: '2*(1+var)' }).spreadPercent, '2.5');
+assert.equal(inRange('spreadPercent', 0), true);
+assert.equal(inRange('spreadPercent', -1), false);

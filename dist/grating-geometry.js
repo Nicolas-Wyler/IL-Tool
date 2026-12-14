@@ -1,6 +1,10 @@
 import { wrapDegrees } from './field.js';
 
 // Wavelength and pitch share nm units; all returned coordinates are in µm.
+export function pathLengthUm(gapUm, radiusUm) {
+  return gapUm >= 0 && radiusUm >= 0 ? Math.hypot(gapUm, radiusUm) : NaN;
+}
+
 export function gratingSquare({ wavelengthNm, pitchNm, workingDistanceUm, widthUm, azimuthDeg }) {
   if (![wavelengthNm, workingDistanceUm, widthUm, azimuthDeg].every(Number.isFinite)
       || !(Number.isFinite(pitchNm) || pitchNm === Infinity)

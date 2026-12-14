@@ -3,7 +3,7 @@ import { setupPageControls } from './page-controls.js';
 import { colorAt, makePalette, needsPaletteRepair, validColor } from './palette.js';
 import { setupTableLayout } from './table-layout.js';
 import { setupExport } from './exports.js';
-import { setupPreferences, DEFAULT_RESOLUTION, validResolution } from './preferences.js';
+import { setupPreferences, DEFAULT_RESOLUTION, validResolution, DEFAULT_SAMPLES, validSamples } from './preferences.js';
 import { setupFileControls } from './settings.js';
 import { numberText, numberValue, setNumber, formatNumbers, setupNumbers, setVariable, expressionValue } from './numbers.js';
 import { createHistory, parameterSnapshot } from './history.js';
@@ -11,9 +11,11 @@ import { interferenceWidth } from './framing.js';
 import { setupPersistence } from './persistence.js';
 import { setupViewport } from './viewport.js';
 import { setupTable } from './table.js';
+import { pathLengthUm } from './grating-geometry.js';
 import { setupGratings } from './gratings.js';
 import { setupUpdates } from './updates.js';
-import { LIGHT_SPEED, fillSuperposition, colorField } from './field.js';
+import { spectrumFor, coherenceLengthNm, fillSpectralIntensity } from './spectrum.js';
+import { LIGHT_SPEED, fillSuperposition, colorField, intensityLabel } from './field.js';
 
 import { reconcileRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
 
@@ -22,6 +24,9 @@ const form = document.querySelector('#parameters');
 const waveList = document.querySelector('#waves');
 const waveTemplate = waveList.firstElementChild.cloneNode(true);
 const wavelengthInput = document.querySelector('#wavelength');
+const spreadInput = document.querySelector('#delta-wavelength');
+const coherenceInput = document.querySelector('#coherence-length');
+const spectrumStatus = document.querySelector('#spectrum-status');
 const workingDistance = document.querySelector('#working-distance');
 const gratingWidth = document.querySelector('#grating-width');
 const projectName = document.querySelector('#project-name');
@@ -39,7 +44,7 @@ let fieldViewport, parameters, gratings, table, history;
 setupNumbers();
 let timeSeconds = 0, running = false, lastFrame = null, frameId = null, playbackSpeed = 1;
 let nextWaveId = 1, editMode = 'wave';
-let exportResolution = DEFAULT_RESOLUTION;
+let exportResolution = DEFAULT_RESOLUTION, sampleCount = DEFAULT_SAMPLES;
 const slider = document.querySelector('#var-slider');
 const varControl = document.querySelector('#var-control');
 const varLabel = document.querySelector('#var-value');
@@ -200,7 +205,12 @@ function syncRows(event) {
   for (const row of waveList.children) {
     if (!blockedRows.has(row)) {
       syncRow(row, event, variables);
-    } else if (!rowLinks.get(row)) {
+      const { workingDistance, row: linked } = rowLinks.get(row);
+      const length = pathLengthUm(workingDistance, linked.radius === '' ? NaN : Number(linked.radius));
+      setNumber(row.querySelector('[data-path]'), Number.isFinite(length) ? length : '');
+    } else {
+      setNumber(row.querySelector('[data-path]'), '');
+      if (rowLinks.has(row)) continue;
       // A restored draft has no last valid calculation. Keep its inputs as
       // the baseline so correcting a bad pitch, angle, gap or wavelength
       // also expires the old overrides.
@@ -210,10 +220,44 @@ function syncRows(event) {
   }
   varControl.hidden = variables.size === 0;
 }
+function showSpectrum(spectrum) {
+  let message = '', style = '';
+  if (spectrum?.error) {
+    message = spectrum.error;
+    style = 'error';
+  } else if (spectrum?.fwhm > 0) {
+    const width = Number(spectrum.fwhm.toPrecision(6));
+    const count = spectrum.samples.length;
+    message = `Δλ = ${width} nm FWHM · ${count} wavelength sample${count === 1 ? '' : 's'}`;
+    if (view.value !== 'intensity') message += ' · This view uses λ. Select |Ẽ|² for the spectral average.';
+    if (count === 1 || count < spectrum.minSamples) {
+      style = 'warning';
+      message += count === 1 ? ' · One sample uses only λ.' : ' · The spectrum may be undersampled.';
+      if (spectrum.minSamples > count) {
+        message += validSamples(spectrum.minSamples)
+          ? ` Try at least ${spectrum.minSamples} samples in Settings.`
+          : ' The required sample count exceeds 10,001.';
+      }
+    }
+  }
+  spectrumStatus.hidden = !message;
+  spectrumStatus.className = style;
+  spectrumStatus.textContent = message;
+}
+
 function readParameters() {
   const rows = evaluatedRows();
-  const valid = validInputs && rows.every(row => rowNames.every(name => name === 'pitch' && row.theta !== '' && Number(row.theta) === 0
+  const wavelength = numberValue(wavelengthInput), gap = numberValue(workingDistance);
+  const waves = rows.map(row => waveFromRow(row, wavelength));
+  const resolved = validInputs && rows.every(row => rowNames.every(name => name === 'pitch' && row.theta !== '' && Number(row.theta) === 0
     || row[name] !== '' && Number.isFinite(Number(row[name]))));
+  const spread = numberValue(spreadInput);
+  const spectrum = resolved && spectrumFor(waves, wavelength, spread, sampleCount, gap);
+  const length = coherenceLengthNm(wavelength, spread);
+  coherenceInput.value = Number.isNaN(length) || spectrum?.error ? '' : length === Infinity ? '∞' : String(Number(length.toPrecision(7)));
+  if (spectrum?.error) spreadInput.setAttribute('aria-invalid', 'true');
+  showSpectrum(spectrum);
+  const valid = resolved && !spectrum.error;
   play.disabled = !valid || rows.length === 0 || view.value === 'intensity';
   if (play.disabled) stop();
   plots.classList.toggle('invalid-parameters', !valid);
@@ -223,9 +267,8 @@ function readParameters() {
     canvas.setAttribute('aria-label', 'Empty field');
     return false;
   }
-  const waves = rows.map(row => waveFromRow(row, numberValue(wavelengthInput)));
   const amplitude = waves.reduce((sum, wave) => sum + wave.amplitude, 0);
-  parameters = { waves, ceiling: Math.max(1, amplitude ** 2) };
+  parameters = { waves, spectrum, gap, ceiling: Math.max(1, amplitude ** 2) };
   return true;
 }
 function render() {
@@ -235,12 +278,19 @@ function render() {
   const { ceiling } = parameters;
   fieldViewport.refresh();
   const bounds = fieldViewport.bounds();
-  fillSuperposition(real, imaginary, canvas.width, canvas.height, bounds.width, timeSeconds, parameters.waves, bounds.x, bounds.y);
-  colorField(real, imaginary, mode, ceiling, pixels.data);
+  const { waves, spectrum, gap } = parameters;
+  const average = mode === 'intensity' && spectrum.needsAverage;
+  if (average) {
+    // This view only needs intensities, so reuse the real buffer.
+    fillSpectralIntensity(real, canvas.width, canvas.height, bounds, waves, gap, spectrum.samples);
+  } else {
+    fillSuperposition(real, imaginary, canvas.width, canvas.height, bounds.width, timeSeconds, waves, bounds.x, bounds.y);
+  }
+  colorField(real, imaginary, mode, ceiling, pixels.data, average ? real : null);
   context.putImageData(pixels, 0, 0);
   document.querySelector('#intensity-max').textContent = '1';
   canvas.parentElement.dataset.view = mode;
-  document.querySelector('#intensity-label').textContent = mode === 'realSquared' ? '[Re(Ẽ)]² (a.u.)' : '|Ẽ|² (a.u.)';
+  document.querySelector('#intensity-label').textContent = intensityLabel(mode, spectrum.samples.length > 1);
   document.querySelector('#brightness-legend').hidden = mode === 'phase';
   document.querySelector('#phase-legend').hidden = mode === 'intensity' || mode === 'realSquared';
   canvas.setAttribute('aria-label', `${view.selectedOptions[0].textContent} heatmap, ${bounds.width} nm square, ${parameters.waves.length} waves`);
@@ -388,7 +438,8 @@ const state = {
     ...(!varControl.hidden && { varValue: slider.valueAsNumber }),
     ...(!validInputs && { invalidFields: [...form.querySelectorAll('[data-parameter]')]
       .flatMap((field, i) => field.hasAttribute('aria-invalid') ? [i] : []) }),
-    wavelength: numberText(wavelengthInput), workingDistance: numberText(workingDistance), gratingWidth: numberText(gratingWidth),
+    wavelength: numberText(wavelengthInput), spreadPercent: numberText(spreadInput), wavelengthSamples: sampleCount,
+    workingDistance: numberText(workingDistance), gratingWidth: numberText(gratingWidth),
     view: view.value, fieldViewport: fieldViewport.capture(),
     layoutViewport: gratings.capture().viewport,
     timeSeconds, playbackSpeed, running, exportResolution, projectName: projectName.value,
@@ -400,12 +451,18 @@ const state = {
     stop();
     setSlider(saved.varValue ?? .5);
     setNumber(wavelengthInput, saved.wavelength ?? '3.1');
+    setNumber(spreadInput, saved.spreadPercent ?? '0');
+    sampleCount = validSamples(saved.wavelengthSamples) ? saved.wavelengthSamples : DEFAULT_SAMPLES;
+    setNumber(document.querySelector('#wavelength-samples'), sampleCount);
     setNumber(workingDistance, saved.workingDistance ?? '2000');
     setNumber(gratingWidth, saved.gratingWidth ?? '80');
     editMode = saved.editMode;
     waveList.replaceChildren(); nextWaveId = 1;
     saved.rows.forEach(addWave);
-    restoreInvalidFields(form, saved.invalidFields);
+    // The new spread field follows wavelength at index 1 in the form.
+    const indices = saved.spreadPercent === undefined && Array.isArray(saved.invalidFields)
+      ? saved.invalidFields.map(i => i > 0 ? i + 1 : i) : saved.invalidFields;
+    restoreInvalidFields(form, indices);
     syncRows();
     if (saved.paletteVersion !== 1 || needsPaletteRepair(saved.rows)) recolorRows(true);
     view.value = saved.view ?? 'complex';
@@ -455,13 +512,20 @@ document.addEventListener('keydown', event => {
 const projectControls = setupFileControls({ capture: state.capture, restore: saved => state.restore({ ...saved, presetVersion: DEFAULT_PRESET }), checkpoint: () => history.checkpoint() });
 setupExport({ capture: state.capture, fieldBounds: () => fieldViewport.bounds(), maskBounds: gratings.exportBounds, valid: readParameters,
   prepare: projectControls.ensureProjectName, onExport: projectControls.markSaved });
-setupPreferences({ getResolution: () => exportResolution, setResolution: value => { exportResolution = value; }, resetProgram: () => {
-  history.checkpoint();
-  const current = state.capture();
-  state.restore({ ...initialProgram, projectName: current.projectName, projectSavedFingerprint: current.projectSavedFingerprint,
-    exportResolution: current.exportResolution });
-  history.checkpoint(); document.dispatchEvent(new Event('viewchange'));
-} });
+setupPreferences({
+  getResolution: () => exportResolution, setResolution: value => { exportResolution = value; },
+  getSamples: () => sampleCount, setSamples: value => {
+    sampleCount = value;
+    if (readParameters()) render();
+  },
+  resetProgram: () => {
+    history.checkpoint();
+    const current = state.capture();
+    state.restore({ ...initialProgram, projectName: current.projectName, projectSavedFingerprint: current.projectSavedFingerprint,
+      exportResolution: current.exportResolution, wavelengthSamples: current.wavelengthSamples });
+    history.checkpoint(); document.dispatchEvent(new Event('viewchange'));
+  }
+});
 setupTableLayout(document.querySelector('#wave-table'));
 
 setupPageControls();

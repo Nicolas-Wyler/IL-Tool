@@ -39,3 +39,13 @@ const sweep = { ...project, varValue: 0, gratingWidth: '80+20*var',
 assert.deepEqual(parseSettings(serializeSettings(sweep)), sweep);
 for (const varValue of [-.01, 1.01, null, '0']) assert.throws(() => serializeSettings({ ...sweep, varValue }));
 assert.throws(() => serializeSettings({ ...sweep, gratingWidth: 'var+foo' }));
+
+const broadband = { ...sweep, spreadPercent: '4*var', wavelengthSamples: 181 };
+assert.deepEqual(parseSettings(serializeSettings(broadband)), broadband);
+assert.equal(projectFingerprint(project), projectFingerprint({ ...project, spreadPercent: '0', wavelengthSamples: 257 }));
+assert.notEqual(projectFingerprint(project), projectFingerprint({ ...project, spreadPercent: '0.5' }));
+assert.notEqual(projectFingerprint(project), projectFingerprint({ ...project, wavelengthSamples: 7 }));
+for (const wavelengthSamples of [0, 2.5, 10002, '257', null]) {
+  assert.throws(() => serializeSettings({ ...project, wavelengthSamples }));
+}
+for (const spreadPercent of [4, 'bad', null]) assert.throws(() => serializeSettings({ ...project, spreadPercent }));
