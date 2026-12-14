@@ -1,4 +1,4 @@
-import { TAU, addPlaneWave, inPlaneWavevector, wrapDegrees } from './field.js';
+import { TAU, LIGHT_SPEED, fillSuperposition, addPlaneWave, inPlaneWavevector, wrapDegrees } from './field.js';
 
 // sin(x)/x squared falls to 1/2 at this argument. The first zeros are ±π.
 const HALF_POWER = 1.39155737825151;
@@ -93,4 +93,57 @@ export function fillSpectralIntensity(output, width, height, bounds, waves, gapU
   }
   // Destructive interference can leave tiny negative roundoff.
   for (let i = 0; i < output.length; i++) if (output[i] < 0) output[i] = 0;
+}
+
+// One starting phase per wavelength, shared across all gratings. The seed
+// reproduces a realization even after a project is reopened or exported.
+export function sourcePhases(samples, seed) {
+  if (samples.length === 1) return [0];
+  return samples.map(() => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return TAU * seed / 4294967296;
+  });
+}
+
+// For a fixed grating, every wavelength has the same transverse wavevector.
+// Sum the complex temporal coefficients once per pitch, then rasterize the
+// resulting plane waves. The input phase already includes propagation at λ₀.
+export function fillSnapshot(real, imaginary, width, height, bounds, waves, gapUm, samples, phases, timeSeconds) {
+  if (samples.length === 1) {
+    fillSuperposition(real, imaginary, width, height, bounds.width, timeSeconds, waves, bounds.x, bounds.y);
+    return;
+  }
+  const coefficients = new Map();
+  const effective = waves.map(wave => {
+    if (!wave.amplitude) return wave;
+    const f = frequency(wave);
+    if (!coefficients.has(f)) {
+      const center = wave.wavelength;
+      const kz0 = cosine(f, center) / center;
+      let re = 0, im = 0;
+      for (let j = 0; j < samples.length; j++) {
+        const { wavelength, weight } = samples[j];
+        const deltaKz = TAU * (cosine(f, wavelength) / wavelength - kz0);
+        const phase = phases[j] + gapUm * 1000 * deltaKz - TAU * LIGHT_SPEED * timeSeconds / (wavelength * 1e-9);
+        const amplitude = Math.sqrt(weight);
+        re += amplitude * Math.cos(phase);
+        im += amplitude * Math.sin(phase);
+      }
+      coefficients.set(f, { amplitude: Math.hypot(re, im), phase: Math.atan2(im, re) * 180 / Math.PI });
+    }
+    const coefficient = coefficients.get(f);
+    return { ...wave, amplitude: wave.amplitude * coefficient.amplitude, phase: wrapDegrees(wave.phase) + coefficient.phase };
+  });
+  fillSuperposition(real, imaginary, width, height, bounds.width, 0, effective, bounds.x, bounds.y);
+}
+
+// Equal pitches or zero gap give identical single-wavelength intensities.
+// Their instantaneous sum can still beat, so keep the exposure separate.
+export function fillExposure(output, scratch, width, height, bounds, waves, gapUm, spectrum) {
+  if (spectrum.needsAverage) {
+    fillSpectralIntensity(output, width, height, bounds, waves, gapUm, spectrum.samples);
+  } else {
+    fillSuperposition(output, scratch, width, height, bounds.width, 0, waves, bounds.x, bounds.y);
+    for (let i = 0; i < output.length; i++) output[i] = output[i] ** 2 + scratch[i] ** 2;
+  }
 }

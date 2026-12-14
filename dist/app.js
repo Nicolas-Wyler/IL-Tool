@@ -3,7 +3,7 @@ import { setupPageControls } from './page-controls.js';
 import { colorAt, makePalette, needsPaletteRepair, validColor } from './palette.js';
 import { setupTableLayout } from './table-layout.js';
 import { setupExport } from './exports.js';
-import { setupPreferences, DEFAULT_RESOLUTION, validResolution, DEFAULT_SAMPLES, validSamples } from './preferences.js';
+import { setupPreferences, DEFAULT_RESOLUTION, validResolution, DEFAULT_SAMPLES, validSamples, DEFAULT_PHASE_SEED, validPhaseSeed } from './preferences.js';
 import { setupFileControls } from './settings.js';
 import { numberText, numberValue, setNumber, formatNumbers, setupNumbers, setVariable, expressionValue } from './numbers.js';
 import { createHistory, parameterSnapshot } from './history.js';
@@ -14,8 +14,8 @@ import { setupTable } from './table.js';
 import { pathLengthUm } from './grating-geometry.js';
 import { setupGratings } from './gratings.js';
 import { setupUpdates } from './updates.js';
-import { spectrumFor, coherenceLengthNm, fillSpectralIntensity } from './spectrum.js';
-import { LIGHT_SPEED, fillSuperposition, colorField, intensityLabel } from './field.js';
+import { spectrumFor, coherenceLengthNm, fillExposure, fillSnapshot, sourcePhases } from './spectrum.js';
+import { LIGHT_SPEED, colorField, intensityLabel, intensityMax } from './field.js';
 
 import { reconcileRow, waveFromRow, gratingAzimuth, defaultRows, normalizeLinkedState } from './linked-rows.js';
 
@@ -44,7 +44,7 @@ let fieldViewport, parameters, gratings, table, history;
 setupNumbers();
 let timeSeconds = 0, running = false, lastFrame = null, frameId = null, playbackSpeed = 1;
 let nextWaveId = 1, editMode = 'wave';
-let exportResolution = DEFAULT_RESOLUTION, sampleCount = DEFAULT_SAMPLES;
+let exportResolution = DEFAULT_RESOLUTION, sampleCount = DEFAULT_SAMPLES, phaseSeed = DEFAULT_PHASE_SEED;
 const slider = document.querySelector('#var-slider');
 const varControl = document.querySelector('#var-control');
 const varLabel = document.querySelector('#var-value');
@@ -229,7 +229,7 @@ function showSpectrum(spectrum) {
     const width = Number(spectrum.fwhm.toPrecision(6));
     const count = spectrum.samples.length;
     message = `Δλ = ${width} nm FWHM · ${count} wavelength sample${count === 1 ? '' : 's'}`;
-    if (view.value !== 'intensity') message += ' · This view uses λ. Select |Ẽ|² for the spectral average.';
+    if (count > 1) message += view.value === 'intensity' ? ' · Time-averaged intensity' : ` · Instantaneous field · Seed ${phaseSeed}`;
     if (count === 1 || count < spectrum.minSamples) {
       style = 'warning';
       message += count === 1 ? ' · One sample uses only λ.' : ' · The spectrum may be undersampled.';
@@ -268,29 +268,27 @@ function readParameters() {
     return false;
   }
   const amplitude = waves.reduce((sum, wave) => sum + wave.amplitude, 0);
-  parameters = { waves, spectrum, gap, ceiling: Math.max(1, amplitude ** 2) };
+  parameters = { waves, spectrum, gap, phases: sourcePhases(spectrum.samples, phaseSeed), ceiling: Math.max(1, amplitude ** 2) };
   return true;
 }
 function render() {
   if (!parameters) return;
   const mode = view.value;
-  // The constructive-interference bound gives every view the same linear scale.
-  const { ceiling } = parameters;
+  const { waves, spectrum, gap, phases, ceiling } = parameters;
   fieldViewport.refresh();
   const bounds = fieldViewport.bounds();
-  const { waves, spectrum, gap } = parameters;
-  const average = mode === 'intensity' && spectrum.needsAverage;
+  const spectral = spectrum.samples.length > 1;
+  const average = mode === 'intensity' && spectral;
   if (average) {
-    // This view only needs intensities, so reuse the real buffer.
-    fillSpectralIntensity(real, canvas.width, canvas.height, bounds, waves, gap, spectrum.samples);
+    fillExposure(real, imaginary, canvas.width, canvas.height, bounds, waves, gap, spectrum);
   } else {
-    fillSuperposition(real, imaginary, canvas.width, canvas.height, bounds.width, timeSeconds, waves, bounds.x, bounds.y);
+    fillSnapshot(real, imaginary, canvas.width, canvas.height, bounds, waves, gap, spectrum.samples, phases, timeSeconds);
   }
-  colorField(real, imaginary, mode, ceiling, pixels.data, average ? real : null);
+  colorField(real, imaginary, mode, ceiling, pixels.data, average ? real : null, spectral);
   context.putImageData(pixels, 0, 0);
-  document.querySelector('#intensity-max').textContent = '1';
+  document.querySelector('#intensity-max').textContent = intensityMax(mode, spectral);
   canvas.parentElement.dataset.view = mode;
-  document.querySelector('#intensity-label').textContent = intensityLabel(mode, spectrum.samples.length > 1);
+  document.querySelector('#intensity-label').textContent = intensityLabel(mode, spectral);
   document.querySelector('#brightness-legend').hidden = mode === 'phase';
   document.querySelector('#phase-legend').hidden = mode === 'intensity' || mode === 'realSquared';
   canvas.setAttribute('aria-label', `${view.selectedOptions[0].textContent} heatmap, ${bounds.width} nm square, ${parameters.waves.length} waves`);
@@ -438,7 +436,7 @@ const state = {
     ...(!varControl.hidden && { varValue: slider.valueAsNumber }),
     ...(!validInputs && { invalidFields: [...form.querySelectorAll('[data-parameter]')]
       .flatMap((field, i) => field.hasAttribute('aria-invalid') ? [i] : []) }),
-    wavelength: numberText(wavelengthInput), spreadPercent: numberText(spreadInput), wavelengthSamples: sampleCount,
+    wavelength: numberText(wavelengthInput), spreadPercent: numberText(spreadInput), wavelengthSamples: sampleCount, phaseSeed,
     workingDistance: numberText(workingDistance), gratingWidth: numberText(gratingWidth),
     view: view.value, fieldViewport: fieldViewport.capture(),
     layoutViewport: gratings.capture().viewport,
@@ -454,6 +452,8 @@ const state = {
     setNumber(spreadInput, saved.spreadPercent ?? '0');
     sampleCount = validSamples(saved.wavelengthSamples) ? saved.wavelengthSamples : DEFAULT_SAMPLES;
     setNumber(document.querySelector('#wavelength-samples'), sampleCount);
+    phaseSeed = validPhaseSeed(saved.phaseSeed) ? saved.phaseSeed : DEFAULT_PHASE_SEED;
+    setNumber(document.querySelector('#phase-seed'), phaseSeed);
     setNumber(workingDistance, saved.workingDistance ?? '2000');
     setNumber(gratingWidth, saved.gratingWidth ?? '80');
     editMode = saved.editMode;
@@ -518,11 +518,15 @@ setupPreferences({
     sampleCount = value;
     if (readParameters()) render();
   },
+  getSeed: () => phaseSeed, setSeed: value => {
+    phaseSeed = value;
+    if (readParameters()) render();
+  },
   resetProgram: () => {
     history.checkpoint();
     const current = state.capture();
     state.restore({ ...initialProgram, projectName: current.projectName, projectSavedFingerprint: current.projectSavedFingerprint,
-      exportResolution: current.exportResolution, wavelengthSamples: current.wavelengthSamples });
+      exportResolution: current.exportResolution, wavelengthSamples: current.wavelengthSamples, phaseSeed: current.phaseSeed });
     history.checkpoint(); document.dispatchEvent(new Event('viewchange'));
   }
 });

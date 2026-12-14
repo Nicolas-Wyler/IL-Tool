@@ -81,23 +81,36 @@ export function phaseRGB(phase) {
 const phasePalette = Array.from({ length: 4096 }, (_, i) => phaseRGB(TAU * i / 4096));
 
 export function intensityLabel(mode, spectral) {
+  if (spectral && mode === 'complex') return '|Ẽ(t)|² · mid 0.5';
+  if (spectral && mode === 'realSquared') return '[Re(Ẽ(t))]² · mid 0.5';
   if (mode === 'realSquared') return '[Re(Ẽ)]² (a.u.)';
   return mode === 'intensity' && spectral ? '⟨|Ẽ|²⟩ (a.u.)' : '|Ẽ|² (a.u.)';
 }
 
-export function colorField(real, imaginary, mode, ceiling, data, averaged = null) {
+export function intensityMax(mode, spectral) {
+  return spectral && (mode === 'complex' || mode === 'realSquared') ? '∞' : '1';
+}
+
+// Instantaneous beating can exceed the monochromatic constructive bound.
+// Use a fixed curve across all frames. CSV values stay linear.
+function brightnessFor(value, ceiling, compress) {
+  return compress ? value / (value + .5 * ceiling) : Math.min(1, value / ceiling);
+}
+
+export function colorField(real, imaginary, mode, ceiling, data, averaged = null, spectral = false) {
+  const compress = spectral && mode !== 'intensity';
   const intensityMap = mode === 'intensity' && averaged;
   for (let index = 0; index < real.length; index++) {
     const re = real[index], im = imaginary[index], raw = intensityMap ? intensityMap[index] : re * re + im * im;
     const intensity = raw > ceiling * 1e-24 ? raw : 0, offset = index * 4;
     if (mode === 'complex' || mode === 'phase') {
-      const brightness = intensity === 0 ? 0 : mode === 'complex' ? Math.min(1, intensity / ceiling) : 1;
+      const brightness = intensity === 0 ? 0 : mode === 'complex' ? brightnessFor(intensity, ceiling, compress) : 1;
       const turn = ((Math.atan2(im, re) / TAU) % 1 + 1) % 1;
       const color = phasePalette[Math.floor(turn * phasePalette.length)];
       for (let channel = 0; channel < 3; channel++) data[offset + channel] = Math.round(color[channel] * brightness);
     } else {
       const value = mode === 'intensity' ? intensity : intensity === 0 ? 0 : re * re;
-      data[offset] = data[offset + 1] = data[offset + 2] = Math.round(255 * Math.min(1, value / ceiling));
+      data[offset] = data[offset + 1] = data[offset + 2] = Math.round(255 * brightnessFor(value, ceiling, compress));
     }
     data[offset + 3] = 255;
   }
