@@ -12,7 +12,7 @@ label { display: block; font-size: 12px; color: #a7aab4; }
 input, button, select { font: inherit; border-radius: 7px; border: 1px solid #383b44; }
 input { width: 100%; min-width: 0; margin-top: 7px; background: #1a1c22; color: #f0f1f4; padding: 10px; font-variant-numeric: tabular-nums; }
 input:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid #a2b5ff; outline-offset: 3px; }
-input:invalid { border-color: #f48484; }
+input:not([data-parameter]):invalid { border-color: #f48484; }
 .view-controls { display: grid; grid-template-columns: minmax(0, 1fr) 132px auto 92px; gap: 12px; align-items: end; margin-bottom: 16px; }
 select { width: 100%; background: #1a1c22; color: #f0f1f4; padding: 10px; }
 button { padding: 10px; background: #e6e8ed; color: #15161a; cursor: pointer; font-weight: 600; }
@@ -75,10 +75,18 @@ canvas { display: block; width: 100%; aspect-ratio: 1; background: black; }
 .parameter-table td { padding: 0; border: 1px solid #383b44; background: #1a1c22; position: relative; }
 .parameter-table .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .parameter-table label { display: block; }
-.parameter-table input[type=number] { display: block; margin: 0; border: 0; border-radius: 0; background: transparent; padding: 10px 9px; outline: none; width: 100%; appearance: textfield; }
-.parameter-table input::-webkit-inner-spin-button, .parameter-table input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.parameter-table input[data-parameter] { display: block; margin: 0; border: 0; border-radius: 0; background: transparent; padding: 10px 9px; outline: none; width: 100%; }
 .parameter-table input[readonly] { cursor: default; user-select: none; }
-.parameter-table input:invalid { box-shadow: inset 0 -2px #f48484; }
+#parameters [data-parameter][data-variable=true] { color: #a9c4ff; }
+#parameters [data-parameter][aria-invalid=true] {
+  /* Keep errors visible during the brief animation on linked cells. */
+  color: #ffb4b4 !important;
+  background-color: #3a1d24 !important;
+  border-color: #f48484;
+  outline-color: #f48484;
+}
+#parameters td [data-parameter][aria-invalid=true] { box-shadow: inset 0 0 0 1px #f48484; }
+#parameters td:has([aria-invalid=true])::after { border-color: #f48484; }
 .parameter-table td.selected { background: #273754; }
 .parameter-table td.selected::after { content: ''; position: absolute; inset: 0; border: 1px solid #91adff; pointer-events: none; }
 .parameter-table td:focus { outline: none; }
@@ -158,6 +166,41 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; padding: 0; vertica
 .plot-controls-bar .view-controls { display: grid; grid-template-columns: minmax(100px, 132px) auto 52px; flex: 1 1 224px; min-width: 224px; max-width: 256px; justify-content: end; align-items: center; gap: 8px; margin: 0; }
 .plot-controls-bar .speed-controls button { width: 28px; }
 .plot-controls-bar .view-controls select, .plot-controls-bar .view-controls button { height: 42px; }
+
+#var-control { display: flex; flex: 1 1 208px; align-items: center; gap: 12px; max-width: 560px; padding-inline: 8px; }
+#var-control label { color: #e6e8ed; font-weight: 600; font-size: 14px; cursor: pointer; }
+#var-value { min-width: 6ch; text-align: right; color: #a9c4ff; font-variant-numeric: tabular-nums; }
+#var-slider {
+  --track: linear-gradient(to right, #91adff var(--progress, 50%), #444957 var(--progress, 50%));
+  --thumb-shadow: 0 1px 4px #0008;
+  appearance: none;
+  height: 42px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+#var-slider::-webkit-slider-runnable-track { height: 5px; border-radius: 5px; background: var(--track); }
+#var-slider::-moz-range-track { height: 5px; border-radius: 5px; background: var(--track); }
+#var-slider::-webkit-slider-thumb {
+  appearance: none; width: 19px; height: 19px; margin-top: -7px; border-radius: 50%;
+  background: #f0f1f4; box-shadow: var(--thumb-shadow);
+}
+#var-slider::-moz-range-thumb {
+  width: 19px; height: 19px; border: 0; border-radius: 50%;
+  background: #f0f1f4; box-shadow: var(--thumb-shadow);
+}
+#var-slider:active, #var-slider:focus-visible { --thumb-shadow: 0 0 0 5px #91adff40, 0 1px 4px #0008; }
+@media (min-width: 681px) {
+  #var-control:not([hidden]) ~ .view-controls-slot { flex-basis: 256px; min-width: 256px; }
+}
+@media (max-width: 680px) {
+  #var-control { flex-basis: 100%; max-width: none; order: 1; padding-inline: 0; }
+  #var-slider { height: 44px; }
+}
 
 .plots .plot { padding: 0; }
 .unified-master { grid-template-columns: repeat(3, minmax(0, 200px)) 1fr; }
@@ -309,3 +352,5 @@ body.touch-input .speed-controls:has(button:not(:disabled):active, button.touch-
 
 .import-error h1 { margin: 0 0 12px; font-size: 22px; }
 .import-error p { margin: 0; color: #a7aab4; font-size: 12px; }
+
+.plots.invalid-parameters :is(.legends, .center-cross, .viewport-home, .plot-scale, .zoom-hint) { visibility: hidden; }

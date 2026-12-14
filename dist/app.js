@@ -1,10 +1,11 @@
+import { inspectParameters, restoreInvalidFields, partner, resolveRow, rowNames } from './parameter-inputs.js';
 import { setupPageControls } from './page-controls.js';
 import { colorAt, makePalette, needsPaletteRepair, validColor } from './palette.js';
 import { setupTableLayout } from './table-layout.js';
 import { setupExport } from './exports.js';
 import { setupPreferences, DEFAULT_RESOLUTION, validResolution } from './preferences.js';
 import { setupFileControls } from './settings.js';
-import { numberText, numberValue, setNumber, formatNumbers, setupNumbers } from './numbers.js';
+import { numberText, numberValue, setNumber, formatNumbers, setupNumbers, setVariable, expressionValue } from './numbers.js';
 import { createHistory, parameterSnapshot } from './history.js';
 import { interferenceWidth } from './framing.js';
 import { setupPersistence } from './persistence.js';
@@ -39,7 +40,18 @@ setupNumbers();
 let timeSeconds = 0, running = false, lastFrame = null, frameId = null, playbackSpeed = 1;
 let nextWaveId = 1, editMode = 'wave';
 let exportResolution = DEFAULT_RESOLUTION;
-const rowNames = ['theta', 'phase', 'pitch', 'efficiency', 'azimuth', 'radius'];
+const slider = document.querySelector('#var-slider');
+const varControl = document.querySelector('#var-control');
+const varLabel = document.querySelector('#var-value');
+const plots = document.querySelector('.plots');
+let validInputs = true;
+function setSlider(value) {
+  slider.value = String(value);
+  setVariable(slider.valueAsNumber);
+  slider.style.setProperty('--progress', `${slider.valueAsNumber * 100}%`);
+  varLabel.value = slider.valueAsNumber.toFixed(4);
+}
+slider.addEventListener('input', event => { setSlider(slider.valueAsNumber); update(event); });
 const randomColor = () => colorAt(Math.random() * 6);
 function setRowColor(input, color) {
   input.value = validColor(color) ? color : randomColor();
@@ -58,9 +70,14 @@ function recolorRows(preserveManual = false) {
   }
   inputs.forEach((input, index) => { setRowColor(input, colors[index]); input.closest('tr').dataset.manualColor = 'false'; });
 }
-const rowLinks = new WeakMap();
+const rowLinks = new WeakMap(), initialRows = new WeakMap();
+function evaluatedRows() {
+  return [...waveList.children].map(row => ({
+    ...(rowLinks.get(row)?.row ?? resolveRow(captureRow(row))), color: row.querySelector('.row-color').value
+  }));
+}
 function captureRow(row) {
-  const linked = rowLinks.get(row)?.row;
+  const linked = rowLinks.get(row)?.row ?? initialRows.get(row);
   return { ...Object.fromEntries(rowNames.map(name => [name, numberText(row.querySelector(`[name="${name}"]`))])),
     ...(linked?.manualPhase && { manualPhase: true }),
     ...(linked?.manualRadius && { manualRadius: true }),
@@ -73,56 +90,119 @@ function captureRows() {
       selected: row.dataset.selected === 'true', angleSign };
   });
 }
-function syncRow(row, event, saved) {
-  const current = captureRow(row);
-  if (saved?.manualPhase) current.manualPhase = true;
-  if (saved?.manualRadius) current.manualRadius = true;
-  const next = updateRow(current, numberValue(wavelengthInput), numberValue(workingDistance), editMode,
-    rowLinks.get(row), event?.detail?.edits?.get(row));
-  rowLinks.set(row, next);
-  const linked = next.row;
-  row.dataset.angleSign = linked.angleSign;
-  for (const name of rowNames) {
-    const input = row.querySelector(`[name="${name}"]`);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const updateAnimation = input => input.getAnimations().find(animation => animation.id === 'linked-change');
+waveList.addEventListener('focusin', event => updateAnimation(event.target)?.cancel());
+function highlightUpdate(input) {
+  if (reducedMotion.matches) return;
+  const active = updateAnimation(input);
+  if (active) { active.currentTime = 0; return; }
+  const tint = { backgroundColor: '#38588a', color: '#fff' };
+  input.animate([tint, { ...tint, offset: .2 }, {}],
+    { id: 'linked-change', duration: 600, easing: 'ease-out' });
+}
+function setRowAccess(row) {
+  for (const input of row.querySelectorAll('[data-parameter]')) {
+    const name = input.name;
     const derived = editMode === 'pitch' ? name === 'theta' : name === 'pitch';
     input.dataset.derived = String(derived);
-    // Leave the native input buffer alone while typing a sign or decimal.
-    if (derived || (input !== event?.target && linked[name] !== current[name])) setNumber(input, linked[name]);
     input.required = !derived;
     input.readOnly = derived || Boolean(table?.isSelecting());
     input.disabled = input.readOnly;
     input.tabIndex = input.disabled ? -1 : 0;
     input.closest('td').classList.toggle('derived', derived);
     input.setAttribute('aria-readonly', String(derived));
+  }
+}
+function syncRow(row, event, variables) {
+  const current = resolveRow(captureRow(row));
+  const previous = rowLinks.get(row);
+  const edits = new Set(event?.detail?.edits?.get(row));
+  const target = event?.target;
+  if (target?.matches('[data-parameter]') && row.contains(target)) edits.add(target.name);
+  const isVariable = name => variables.has(row.querySelector(`[name="${name}"]`));
+  const direct = new Set(edits);
+  // Retain an expression when a different control or the slider is edited.
+  for (const name of ['phase', 'radius']) {
+    const other = partner[name];
+    if (isVariable(name) && !(direct.has(other) && current[other] !== '')) edits.add(name);
+  }
+  let mode = editMode;
+  if (isVariable('pitch') && !direct.has('theta')) mode = 'pitch';
+  if (isVariable('theta') && !direct.has('pitch')) mode = 'wave';
+  let phaseAnchor;
+  if (direct.has('phase')) {
+    const original = table.editStart(target);
+    if (original) phaseAnchor = expressionValue(original.radius).text;
+  } else if (isVariable('phase') && edits.has('phase')) {
+    // Preserve the chosen period when restoring a project. During a sweep
+    // follow the unwrapped change in phase, even if a frame skips a full turn.
+    phaseAnchor = previous?.row.radius ?? current.radius;
+    if (target === slider && previous && Number(current.pitch) > 0) {
+      const shift = (Number(current.phase) - Number(previous.row.phase)) * Number(current.pitch) / 360000;
+      phaseAnchor = String(Math.max(0, Number(previous.row.radius) + shift));
+    }
+  }
+  const next = updateRow(current, numberValue(wavelengthInput), numberValue(workingDistance), mode,
+    previous, edits, phaseAnchor);
+  rowLinks.set(row, next);
+  const linked = next.row;
+  row.dataset.angleSign = linked.angleSign;
+  for (const name of rowNames) {
+    const input = row.querySelector(`[name="${name}"]`);
+    // Leave the native input buffer alone while typing a sign or decimal.
+    if (input !== target && linked[name] !== current[name]) {
+      setNumber(input, linked[name]);
+      if (variables.delete(input)) delete input.dataset.variable;
+    }
+    if (event && input !== target && !direct.has(name) && current[name] !== linked[name]
+        && (current[name] === '' || linked[name] === '' || Number(linked[name]) !== Number(current[name]))) {
+      highlightUpdate(input);
+    }
     input.placeholder = (name === 'pitch' && linked.theta !== '' && Number(linked.theta) === 0)
       || (name === 'radius' && Math.abs(Number(linked.theta)) === 90) ? '∞' : '';
   }
 }
 function syncRows(event) {
-  for (const row of waveList.children) syncRow(row, event);
+  const input = event?.target;
+  const original = input && table?.editStart(input);
+  const other = partner[input?.name];
+  // A numeric prefix such as "150" in "150+var" may have temporarily
+  // recalculated its partner. Validate against the formula at edit start.
+  if (original && other && expressionValue(original[other]).usesVar && expressionValue(numberText(input)).usesVar) {
+    setNumber(input.closest('tr').querySelector(`[name="${other}"]`), original[other]);
+  }
+  const { valid, variables } = inspectParameters(form, editMode, event);
+  validInputs = valid;
   modeSwitch.setAttribute('aria-checked', String(editMode === 'pitch'));
-}
-function readParameters() {
-  const inputs = [...form.querySelectorAll('input[type="number"]')];
-  for (const input of inputs) {
-    input.setCustomValidity('');
-    if (['wavelength', 'width', 'gratingWidth'].includes(input.name) && numberValue(input) <= 0) {
-      input.setCustomValidity('Enter a value greater than zero.');
-    }
-    if (input.name === 'efficiency' && (numberValue(input) < 0 || numberValue(input) > 1)) input.setCustomValidity('Enter an efficiency between zero and one.');
-    if (input.name === 'theta' && Math.abs(numberValue(input)) >= 90) input.setCustomValidity('Enter an angle strictly between −90° and 90°.');
-    if (input.name === 'pitch' && editMode === 'pitch' && numberValue(input) <= numberValue(wavelengthInput)) {
-      input.setCustomValidity('Pitch must exceed wavelength.');
+  if (input === slider) {
+    for (const field of variables) {
+      const before = field.value;
+      setNumber(field, numberText(field));
+      if (field.value !== before && !field.hasAttribute('aria-invalid')) highlightUpdate(field);
     }
   }
-  const valid = inputs.every(input => input.name === 'pitch' && editMode === 'wave'
-    || input.validity.valid && Number.isFinite(numberValue(input)) && (input.name !== 'radius' || numberValue(input) >= 0));
-  play.disabled = !valid || waveList.children.length === 0;
-  if (!valid) { stop(); return false; }
-  const waves = captureRows().map(row => waveFromRow(row, numberValue(wavelengthInput)));
+  if (valid) {
+    for (const row of waveList.children) syncRow(row, event, variables);
+  }
+  varControl.hidden = variables.size === 0;
+}
+function readParameters() {
+  const rows = evaluatedRows();
+  const valid = validInputs && rows.every(row => rowNames.every(name => name === 'pitch' && row.theta !== '' && Number(row.theta) === 0
+    || row[name] !== '' && Number.isFinite(Number(row[name]))));
+  play.disabled = !valid || rows.length === 0 || view.value === 'intensity';
+  if (play.disabled) stop();
+  plots.classList.toggle('invalid-parameters', !valid);
+  if (!valid) {
+    parameters = null;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.setAttribute('aria-label', 'Empty field');
+    return false;
+  }
+  const waves = rows.map(row => waveFromRow(row, numberValue(wavelengthInput)));
   const amplitude = waves.reduce((sum, wave) => sum + wave.amplitude, 0);
   parameters = { waves, ceiling: Math.max(1, amplitude ** 2) };
-  if (waves.length === 0) stop();
   return true;
 }
 function render() {
@@ -198,7 +278,7 @@ function addWave(saved) {
   const row = waveTemplate.cloneNode(true), id = nextWaveId++;
   row.setAttribute('aria-label', `Row ${id}`);
   row.dataset.angleSign = saved.angleSign ?? (Number(saved.theta ?? 30) < 0 ? -1 : 1);
-  for (const input of row.querySelectorAll('input[type="number"]')) {
+  for (const input of row.querySelectorAll('[data-parameter]')) {
     const label = row.querySelector(`label[for="${input.id}"]`);
     input.id = `${input.name}-${id}`;
     label.htmlFor = input.id;
@@ -211,7 +291,9 @@ function addWave(saved) {
   row.dataset.selected = String(Boolean(saved.selected));
   row.querySelector('[data-remove-row]').setAttribute('aria-label', `Remove row ${id}`);
   waveList.append(row);
-  syncRow(row, null, saved); formatNumbers(row); syncSelection();
+  initialRows.set(row, saved);
+  setRowAccess(row);
+  formatNumbers(row); syncSelection();
   return row;
 }
 waveList.replaceChildren();
@@ -225,6 +307,7 @@ waveList.addEventListener('click', event => {
 });
 modeSwitch.addEventListener('click', () => {
   editMode = editMode === 'wave' ? 'pitch' : 'wave';
+  for (const row of waveList.children) setRowAccess(row);
   update();
   table.refresh(); history?.checkpoint();
 });
@@ -247,7 +330,7 @@ form.addEventListener('change', event => {
     event.target.defaultValue = event.target.value; event.target.closest('tr').dataset.manualColor = 'true'; update();
   }
 });
-view.addEventListener('change', render);
+view.addEventListener('change', () => { if (readParameters()) render(); });
 document.addEventListener('visibilitychange', () => { lastFrame = null; });
 function syncSelection() {
   for (const row of waveList.children) {
@@ -256,7 +339,7 @@ function syncSelection() {
   }
 }
 fieldViewport = setupViewport(document.querySelector('.field-surface'), {
-  getWidth: () => interferenceWidth(captureRows().map(row => waveFromRow(row, numberValue(wavelengthInput))), numberValue(wavelengthInput)), elasticZoom: true, unit: 'nm', render
+  getWidth: () => interferenceWidth(evaluatedRows().map(row => waveFromRow(row, numberValue(wavelengthInput))), numberValue(wavelengthInput)), elasticZoom: true, unit: 'nm', render
 });
 table = setupTable(document.querySelector('#wave-table'), {
   rowValues: captureRow,
@@ -275,10 +358,13 @@ table = setupTable(document.querySelector('#wave-table'), {
     recolorRows(); syncSelection();
   }
 });
-gratings = setupGratings({ getRows: () => captureRows().map(row => ({ ...row, gratingAzimuth: gratingAzimuth(row) })) });
+gratings = setupGratings({ isValid: () => Boolean(parameters), getRows: () => evaluatedRows().map(row => ({ ...row, gratingAzimuth: gratingAzimuth(row) })) });
 const state = {
   capture: () => ({
     schemaVersion: 3, autoFramingVersion: 1, paletteVersion: 1, presetVersion: DEFAULT_PRESET, rows: captureRows(), editMode,
+    ...(!varControl.hidden && { varValue: slider.valueAsNumber }),
+    ...(!validInputs && { invalidFields: [...form.querySelectorAll('[data-parameter]')]
+      .flatMap((field, i) => field.hasAttribute('aria-invalid') ? [i] : []) }),
     wavelength: numberText(wavelengthInput), workingDistance: numberText(workingDistance), gratingWidth: numberText(gratingWidth),
     view: view.value, fieldViewport: fieldViewport.capture(),
     layoutViewport: gratings.capture().viewport,
@@ -289,12 +375,15 @@ const state = {
     saved = normalizeLinkedState(saved);
     if (!saved) return;
     stop();
+    setSlider(saved.varValue ?? .5);
     setNumber(wavelengthInput, saved.wavelength ?? '3.1');
     setNumber(workingDistance, saved.workingDistance ?? '2000');
     setNumber(gratingWidth, saved.gratingWidth ?? '80');
     editMode = saved.editMode;
     waveList.replaceChildren(); nextWaveId = 1;
     saved.rows.forEach(addWave);
+    restoreInvalidFields(form, saved.invalidFields);
+    syncRows();
     if (saved.paletteVersion !== 1 || needsPaletteRepair(saved.rows)) recolorRows(true);
     view.value = saved.view ?? 'complex';
     fieldViewport.restore(saved.autoFramingVersion === 1 ? saved.fieldViewport : null);

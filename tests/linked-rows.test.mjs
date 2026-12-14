@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { defaultRows, linkRow, updateRow, pitchFromTheta, phaseFromPath, waveFromRow, gratingAzimuth, normalizeLinkedState } from '../dist/linked-rows.js';
-import { inPlaneWavevector } from '../dist/field.js';
+import { inPlaneWavevector, superpositionAt } from '../dist/field.js';
 import { gratingSquare } from '../dist/grating-geometry.js';
 const near = (a, b, tolerance = 1e-7) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
 near(pitchFromTheta(20, 30), 40);
@@ -72,12 +72,13 @@ const change = (prev, values, wavelength = prev.wavelength, gap = prev.workingDi
   updateRow({ ...prev.row, ...values }, wavelength, gap, mode, prev, edits);
 const pair = state => [state.row.phase, state.row.radius];
 assert.deepEqual(pair(initial), ['202.345222565', '155.467591787']);
-const custom = change(change(initial, { phase: '-17.25' }), { radius: '0' });
-assert.deepEqual(pair(custom), ['-17.25', '0']);
+const zeroRadius = change(initial, { radius: '0' });
+const custom = change(zeroRadius, { phase: '-17.25' });
+near(Number(custom.row.radius), ((360 - 17.25) - Number(zeroRadius.row.phase)) / 360 * .04);
 assert.equal(waveFromRow(custom.row, 3.1).phase, -17.25);
 assert.deepEqual(pair(change(custom, { efficiency: '.4', azimuth: '90', pitch: '40.0' })), pair(custom));
-assert.deepEqual(pair(change(custom, { phase: '' })), [initial.row.phase, '0']);
-assert.deepEqual(pair(change(custom, { radius: '' })), ['-17.25', initial.row.radius]);
+assert.deepEqual(pair(change(custom, { phase: '' })), pair(initial));
+assert.deepEqual(pair(change(custom, { radius: '' })), pair(initial));
 assert.deepEqual(updateRow(JSON.parse(JSON.stringify(custom.row)), 3.1, 2000, 'pitch'), custom);
 assert.deepEqual(pair(updateRow({ ...initial.row, phase: '123', radius: '123' }, 3.1, 2000, 'pitch')), pair(initial));
 for (const next of [change(custom, { pitch: '60' }), change(custom, {}, 4), change(custom, {}, 3.1, 1200)]) {
@@ -89,12 +90,48 @@ for (const next of [change(custom, { pitch: '60' }), change(custom, {}, 4), chan
 const byAngle = change(custom, {}, 3.1, 2000, 'wave');
 assert.deepEqual(pair(byAngle), pair(custom));
 const newLambda = change(byAngle, {}, 4);
-assert.equal(newLambda.row.phase, linkRow(byAngle.row, 4, 2000, 'wave').phase);
-assert.equal(newLambda.row.radius, '0');
+const angle = Number(byAngle.row.theta) * Math.PI / 180;
+const projectedPathNm = 1000 * (2000 * Math.cos(angle) + Number(custom.row.radius) * Math.sin(angle));
+near(Number(newLambda.row.phase), (projectedPathNm % 4) / 4 * 360, 1e-5);
+assert.equal(newLambda.row.radius, custom.row.radius);
 const newAngle = change(byAngle, { theta: '-30' });
 near(Number(newAngle.row.phase), phaseFromPath(3.1, 2000, -30));
 near(Number(newAngle.row.radius), 2000 * Math.tan(Math.PI / 6));
 const pasted = change(custom, { pitch: '50' }, 3.1, 2000, 'pitch', new Set(['phase', 'pitch', 'radius']));
 assert.deepEqual(pair(pasted), pair(custom));
 assert.deepEqual(pair(change(pasted, { pitch: '40' })), pair(initial));
-console.log('Passed: manual phase and distance, independent reset, paste, mode switch and saved overrides.');
+console.log('Passed: manual phase and distance, reset, paste, mode switch and saved overrides.');
+
+// Moving one of six equal beams rotates just its phasor. Compare with the
+// superposition at the wafer origin, where all six initially add in phase.
+const others = defaultRows().slice(1).map(row => waveFromRow(linkRow(row, 3.1, 2000, 'pitch'), 3.1));
+for (const [nm, degrees, intensity] of [[-10, -90, 26], [10, 90, 26], [20, 180, 16], [40, 0, 36], [1000, 0, 36]]) {
+  const radius = String(Number(initial.row.radius) + nm / 1000);
+  const moved = change(change(initial, { phase: '17' }), { radius });
+  near(Number(moved.row.phase), (Number(initial.row.phase) + degrees) % 360);
+  assert.equal(moved.row.manualPhase, undefined);
+  const wave = waveFromRow(moved.row, 3.1);
+  near(superpositionAt(0, 0, 0, [wave, ...others]).intensity, intensity);
+  assert.deepEqual(change(moved, {}), moved);
+  assert.deepEqual(updateRow({ ...moved.row, phase: initial.row.phase }, 3.1, 2000, 'pitch'), moved);
+  assert.deepEqual(change(change(moved, { phase: '17' }), { phase: '' }), initial);
+}
+for (const theta of [-30, 0, 30]) {
+  const base = updateRow({ theta: String(theta), azimuth: '120', efficiency: '1' }, 20, 2000, 'wave');
+  const moved = change(base, { radius: String(Number(base.row.radius) + .010) });
+  const shift = Number(moved.row.phase) - Number(base.row.phase);
+  near((shift + 360) % 360, theta === 0 ? 0 : 90);
+  const rephased = change(base, { phase: String(Number(base.row.phase) + 90) });
+  near(Number(rephased.row.radius) - Number(base.row.radius), theta === 0 ? 0 : .010);
+  if (theta === 0) assert.equal(change(rephased, { radius: '1' }).row.phase, rephased.row.phase);
+}
+// Anchor the closest solution to the start of the edit, not to each digit.
+const displaced = change(initial, { radius: '155.507591787' });
+let typing = displaced;
+for (const phase of ['1', '11', '112', '112.345222565']) {
+  typing = updateRow({ ...typing.row, phase }, 3.1, 2000, 'pitch', typing, undefined, displaced.row.radius);
+}
+near(Number(typing.row.radius), 155.497591787, 1e-10);
+assert.equal(change(typing, { phase: '472.345222565' }).row.radius, typing.row.radius);
+near(Number(change(zeroRadius, { phase: String(Number(zeroRadius.row.phase) - 90) }).row.radius), .030);
+console.log('Passed: grating translation, phase periodicity, signed angles and six-wave intensity.');

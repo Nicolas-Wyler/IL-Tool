@@ -1,3 +1,4 @@
+import { validExpression } from './expressions.js';
 import { numberText, setNumber } from './numbers.js';
 export function cellRange(anchor, end) {
   return { top: Math.min(anchor.row, end.row), bottom: Math.max(anchor.row, end.row),
@@ -50,17 +51,17 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     if (selecting) setSelectionMode(false);
     else { stopEditing(); anchor = end = null; clearRows(); paint(); }
   });
-  const rows = () => [...body.rows].map(row => [...row.querySelectorAll('input[type="number"]')]);
+  const rows = () => [...body.rows].map(row => [...row.querySelectorAll('input[data-parameter]')]);
   const writable = input => input.dataset.derived !== 'true';
   const locate = target => {
-    const input = target.closest('td')?.querySelector('input[type="number"]');
+    const input = target.closest('td')?.querySelector('input[data-parameter]');
     if (!input) return null;
     const grid = rows();
     const row = grid.findIndex(cells => cells.includes(input));
     return row < 0 ? null : { row, col: grid[row].indexOf(input) };
   };
   function prepare() {
-    for (const input of body.querySelectorAll('input[type="number"]')) {
+    for (const input of body.querySelectorAll('input[data-parameter]')) {
       input.disabled = selecting || !writable(input);
       input.readOnly = input.disabled;
       input.tabIndex = input.disabled ? -1 : 0;
@@ -137,7 +138,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
   function clear() {
     const range = cellRange(anchor, end);
     rows().forEach((cells, row) => cells.forEach((input, col) => {
-      if (writable(input) && row >= range.top && row <= range.bottom && col >= range.left && col <= range.right) setNumber(input, '');
+      if (writable(input) && row >= range.top && row <= range.bottom && col >= range.left && col <= range.right) writeCell(input, '');
     }));
     notify();
   }
@@ -168,7 +169,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
   });
   table.addEventListener('focusin', event => {
     const input = event.target;
-    if (selecting || !input.matches('input[type="number"]') || !writable(input) || input === editing) return;
+    if (selecting || !input.matches('input[data-parameter]') || !writable(input) || input === editing) return;
     const point = locate(input);
     if (!point) return;
     stopEditing(); anchor = end = point; editing = input; original = rowValues(input.closest('tr')); paint();
@@ -201,9 +202,9 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
         setNumber(input, saved[input.name]);
         stopEditing(false);
         select(end);
-        // Chromium finalizes a number field's native editing buffer on Escape.
+        // Restore the entire linked row after the browser finishes the edit.
         requestAnimationFrame(() => {
-          for (const cell of input.closest('tr').querySelectorAll('input[type="number"]')) {
+          for (const cell of input.closest('tr').querySelectorAll('input[data-parameter]')) {
             if (writable(cell)) writeCell(cell, saved[cell.name]);
           }
           notify(false);
@@ -247,7 +248,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
       else tabMove(event.shiftKey);
     } else if (event.key === 'F2') {
       event.preventDefault(); edit(end);
-    } else if (!command && !event.altKey && event.key.length === 1 && /[0-9.+-]/.test(event.key)) {
+    } else if (!command && !event.altKey && event.key.length === 1 && /[0-9a-zA-Z.+*\/-]/.test(event.key)) {
       edit(end, '');
     }
   });
@@ -310,13 +311,12 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     try {
       const data = JSON.parse(event.clipboardData.getData('application/x-il-tool-rows'));
       if (Array.isArray(data) && data.length && data.every(row => row && names().every(name => typeof row[name] === 'string'
-          && (row[name].trim() === '' || Number.isFinite(Number(row[name])))))) copied = data;
+          && (row[name].trim() === '' || validExpression(row[name]))))) copied = data;
     } catch {}
     if (!copied && rowClipboard?.text === text) copied = rowClipboard.values;
     const selected = checkedRows();
     if (!selected.length && !copied) return;
     const values = parseCells(text);
-    if (values.some(row => row.some(value => value.trim() !== '' && !Number.isFinite(Number(value))))) return;
     event.preventDefault(); event.stopPropagation(); stopEditing();
     const columns = names();
     const incoming = copied ?? values.map(values => ({
@@ -334,7 +334,7 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
       for (const { target, source } of assignments) {
         const row = body.rows[target], data = incoming[source];
         const single = !copied && values.length === 1 && values[0].length === 1;
-        for (const input of row.querySelectorAll('input[type="number"]')) {
+        for (const input of row.querySelectorAll('input[data-parameter]')) {
           if (writable(input)) writeCell(input, single ? values[0][0].trim() : data[input.name] ?? '');
         }
         if (!single && data.theta !== '' && Number.isFinite(Number(data.theta))) row.dataset.angleSign = Number(data.theta) < 0 ? -1 : 1;
@@ -365,7 +365,6 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     }
     event.preventDefault();
     const values = parseCells(text);
-    if (values.some(row => row.some(value => value.trim() !== '' && !Number.isFinite(Number(value))))) return;
     const range = cellRange(anchor, end);
     let bottom = range.top + values.length - 1;
     let right = Math.min(rows()[0].length - 1, range.left + Math.max(...values.map(row => row.length)) - 1);
@@ -389,5 +388,6 @@ export function setupTable(table, { addRow, removeRows, duplicateRows, insertRow
     paint(); paintRows();
   }).observe(body, { childList: true });
   paint(); paintRows();
-  return { isSelecting: () => selecting, setSelectionMode, refresh: () => { stopEditing(); paint(); paintRows(); } };
+  return { isSelecting: () => selecting, setSelectionMode, editStart: input => input === editing ? original : undefined,
+    refresh: () => { stopEditing(); paint(); paintRows(); } };
 }
