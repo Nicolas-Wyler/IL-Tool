@@ -36,7 +36,9 @@ export function setupTableLayout(table) {
           const input = row.cells[start + i + 1].querySelector('input');
           if (!input) continue;
           measure.font = fontOf(input);
-          minimum = Math.max(minimum, measure.measureText(input.value || input.placeholder).width + 20);
+          const prefix = input.parentElement.querySelector('.efficiency-prefix');
+          const extra = prefix ? prefix.getBoundingClientRect().width : 0;
+          minimum = Math.max(minimum, measure.measureText(input.value || input.placeholder).width + 20 + extra);
         }
       }
       return Math.ceil(minimum) * span;
@@ -47,6 +49,7 @@ export function setupTableLayout(table) {
       const { header, start, span } = groups[index];
       for (let i = 0; i < span; i++) columns[start + i].style.width = `${width / span}px`;
       const full = header.querySelector('.header-full'), compact = header.querySelector('.header-compact');
+      if (!full || !compact) return;
       measure.font = fontOf(header);
       const abbreviated = measure.measureText(full.textContent).width + 20 > width;
       full.hidden = abbreviated; compact.hidden = !abbreviated;

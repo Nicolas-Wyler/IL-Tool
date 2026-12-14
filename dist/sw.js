@@ -1,4 +1,4 @@
-const CACHE = 'plane-wave-1.5.0-local';
+const CACHE = 'plane-wave-1.5.1-local';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './palette.js', './preferences.js', './dev-watch.js', './table-layout.js', './exports.js', './sweep-parameters.js', './export-data.js', './settings.js', './project-import.js', './page-controls.js', './field.js', './spectrum.js', './updates.js', './gratings.js', './grating-geometry.js', './center-squares.js', './linked-rows.js', './numbers.js', './expressions.js', './parameter-inputs.js', './history.js', './framing.js', './persistence.js', './table.js', './viewport.js', './manifest.webmanifest', './icon-192-v110.png', './icon-512-v110.png', './apple-touch-icon-v110.png'];
 
 self.addEventListener('install', event => {
