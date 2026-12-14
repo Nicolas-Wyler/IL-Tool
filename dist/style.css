@@ -182,9 +182,12 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; padding: 0; vertica
 .plot-controls-bar .speed-controls button { width: 28px; }
 .plot-controls-bar .view-controls select, .plot-controls-bar .view-controls button { height: 42px; min-width: 0; }
 
+.var-control-slot { flex: 1 1 208px; max-width: 560px; }
+.var-control-slot:has(#var-control[hidden]) { display: none; }
+.var-control-slot, #var-control { height: 42px; }
 #var-control {
-  display: flex; flex: 1 1 208px; align-items: center; gap: 14px;
-  max-width: 560px; height: 42px; padding-inline: 13px 0;
+  display: flex; align-items: center; gap: 14px;
+  padding-inline: 13px 0;
   border: 1px solid #383b44; border-radius: 7px; background: #1a1c22;
 }
 #var-control label { color: #c5c9d3; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -220,10 +223,11 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; padding: 0; vertica
   #var-slider { appearance: auto; }
 }
 @media (min-width: 796px) {
-  #var-control:not([hidden]) ~ .view-controls-slot { flex-basis: 372px; min-width: 356px; }
+  .var-control-slot:has(#var-control:not([hidden])) ~ .view-controls-slot { flex-basis: 372px; min-width: 356px; }
 }
 @media (max-width: 795px) {
-  #var-control { flex-basis: 100%; max-width: none; order: 1; height: 46px; }
+  .var-control-slot { flex-basis: 100%; max-width: none; order: 1; }
+  .var-control-slot, #var-control { height: 46px; }
 }
 
 .plots .plot { padding: 0; }
@@ -367,7 +371,7 @@ main { position: relative; height: 100dvh; display: flex; flex-direction: column
 .scroll-content { position: relative; padding-top: var(--header-reserve, 62px); }
 .view-controls-slot { flex: 1 1 350px; min-width: 340px; max-width: 372px; height: 42px; }
 .plot-controls-bar .view-controls-slot .view-controls { width: 100%; min-width: 0; max-width: none; }
-.view-controls.pinned { position: fixed; z-index: 11; background: transparent; }
+.plot-controls-bar .pinned { position: fixed; z-index: 11; }
 .fits-viewport .app-scroll { overflow-y: hidden; overscroll-behavior-y: none; }
 @media (max-width: 600px) {
   .app-brand { top: 4px; left: 16px; right: 16px; }

@@ -19,19 +19,34 @@ export function setupPageControls() {
   const brandName = header.querySelector('.brand-name');
   const brandIcon = header.querySelector('.brand-icon');
   const fileControls = header.querySelector('.file-controls');
-  const controls = document.querySelector('.plot-controls-bar .view-controls');
-  const slot = document.createElement('div'); slot.className = 'view-controls-slot';
-  controls.before(slot); slot.append(controls);
+  const bar = document.querySelector('.plot-controls-bar');
+  function reserveSlot(selector, className) {
+    const control = bar.querySelector(selector);
+    const slot = document.createElement('div');
+    slot.className = className;
+    control.before(slot);
+    slot.append(control);
+    return slot;
+  }
+  const viewSlot = reserveSlot('.view-controls', 'view-controls-slot');
+  const varSlot = reserveSlot('#var-control', 'var-control-slot');
   let headerBottom = 0;
   function handoff() {
-    const rect = slot.getBoundingClientRect();
-    const shift = Math.max(-headerBottom, Math.min(0, rect.top - headerBottom));
+    // Keep the flex layout's row offsets, including when the slider wraps.
+    const view = viewSlot.getBoundingClientRect();
+    const slider = varSlot.getBoundingClientRect();
+    const top = slider.width ? Math.min(view.top, slider.top) : view.top;
+    const shift = Math.max(-headerBottom, Math.min(0, top - headerBottom));
     header.style.transform = shift ? `translateY(${shift}px)` : '';
-    const pinned = rect.top < headerBottom;
-    controls.classList.toggle('pinned', pinned);
-    controls.style.left = pinned ? `${rect.left}px` : '';
-    controls.style.top = pinned ? `${Math.max(0, rect.top)}px` : '';
-    controls.style.width = pinned ? `${rect.width}px` : '';
+    pin(viewSlot.firstElementChild, view, top);
+    pin(varSlot.firstElementChild, slider, top);
+  }
+  function pin(control, rect, top) {
+    const pinned = rect.width > 0 && top < headerBottom;
+    control.classList.toggle('pinned', pinned);
+    control.style.left = pinned ? `${rect.left}px` : '';
+    control.style.top = pinned ? `${rect.top - Math.min(0, top)}px` : '';
+    control.style.width = pinned ? `${rect.width}px` : '';
   }
   function layout() {
     const gap = parseFloat(getComputedStyle(header).columnGap) || 0;
@@ -49,7 +64,7 @@ export function setupPageControls() {
   }
   const fits = () => document.body.classList.toggle('fits-viewport', scroll.scrollHeight <= scroll.clientHeight + 1);
   const observer = new ResizeObserver(layout);
-  for (const element of [scroll, content, header, brandName, fileControls, slot, document.querySelector('.plot-controls-bar')]) observer.observe(element);
+  for (const element of [scroll, content, header, brandName, fileControls, bar, viewSlot, varSlot]) observer.observe(element);
   window.addEventListener('resize', layout);
   scroll.addEventListener('scroll', handoff, { passive: true });
   layout();
