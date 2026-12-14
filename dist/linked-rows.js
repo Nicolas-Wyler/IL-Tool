@@ -57,15 +57,28 @@ function radiusAtPhase(nominal, phase, anchor) {
   return String(r < 0 ? r + pitchUm : r);
 }
 
-// Reconcile each edit with the last full-precision row.
+// Callers with just two numeric snapshots can infer edits from their differences.
 export function updateRow(row, wavelength, workingDistance, mode, previous, edits, phaseAnchor) {
+  const changed = new Set(edits);
+  if (previous) {
+    for (const name of ['phase', 'radius']) {
+      if (row[name] !== previous.row[name]) changed.add(name);
+    }
+  }
+  return reconcileRow(row, wavelength, workingDistance, mode, previous, { edits: changed, phaseAnchor }).state;
+}
+
+// Keep the calculated state separate from the inputs that lost their overrides.
+// A formula can have the same value as a default at one slider position.
+export function reconcileRow(row, wavelength, workingDistance, mode, previous,
+    { edits = new Set(), variables = new Set(), phaseAnchor } = {}) {
   const nominal = linkRow(row, wavelength, workingDistance, mode);
   const linked = { ...nominal };
   delete linked.manualPhase;
   delete linked.manualRadius;
   const driver = mode === 'pitch' ? 'pitch' : 'theta';
   const wavelengthChanged = previous && !Object.is(wavelength, previous.wavelength);
-  const driverChanged = previous && mode === previous.mode && (
+  const driverChanged = previous && (
     numeric(row[driver]) !== numeric(previous.row[driver])
     || Number(row[driver]) !== Number(previous.row[driver])
   );
@@ -73,15 +86,22 @@ export function updateRow(row, wavelength, workingDistance, mode, previous, edit
     !Object.is(workingDistance, previous.workingDistance)
     || driverChanged || (mode === 'pitch' && wavelengthChanged)
   );
-  const edited = name => edits?.has(name) || (previous && row[name] !== previous.row[name]);
-  const phaseEdit = phaseAnchor !== undefined || edited('phase');
-  const radiusEdit = edited('radius');
+  // Only an explicit edit (including a multi-cell paste) can override a
+  // changed dependency. Re-evaluating an existing expression isn't an edit.
   const coupled = numeric(nominal.pitch) && numeric(nominal.phase) && numeric(nominal.radius);
-  const recalculatePair = coupled && (phaseEdit || radiusEdit);
-  const usePhase = numeric(row.phase) && (phaseEdit ||
-    (row.manualPhase && !recalculatePair && !geometryChanged && !wavelengthChanged));
-  const useRadius = numeric(row.radius) && (radiusEdit ||
-    (row.manualRadius && !recalculatePair && !geometryChanged));
+  const reset = new Set();
+  if (edits.has(driver)) reset.add(mode === 'pitch' ? 'theta' : 'pitch');
+  if (geometryChanged || wavelengthChanged || (edits.has('radius') && (coupled || row.radius === ''))) reset.add('phase');
+  if (geometryChanged || (edits.has('phase') && (coupled || row.phase === ''))) reset.add('radius');
+  for (const name of ['phase', 'radius']) {
+    if (edits.has(name) && numeric(row[name])) reset.delete(name);
+  }
+  const phaseEdit = edits.has('phase') || (variables.has('phase') && !reset.has('phase'));
+  const radiusEdit = edits.has('radius') || (variables.has('radius') && !reset.has('radius'));
+  const usePhase = numeric(row.phase) && !reset.has('phase') &&
+    (phaseEdit || (row.manualPhase && !(coupled && radiusEdit)));
+  const useRadius = numeric(row.radius) && !reset.has('radius') &&
+    (radiusEdit || (row.manualRadius && !(coupled && phaseEdit)));
 
   // Respect both values when supplied together (paste, restore or undo).
   // An edit to either one alone recalculates its counterpart.
@@ -95,7 +115,7 @@ export function updateRow(row, wavelength, workingDistance, mode, previous, edit
   if (useRadius && !usePhase) linked.phase = phaseAtRadius(nominal, row.radius);
   if (linked.radius !== nominal.radius) linked.manualRadius = true;
   if (usePhase && linked.phase !== phaseAtRadius(nominal, linked.radius)) linked.manualPhase = true;
-  return { row: linked, wavelength, workingDistance, mode };
+  return { state: { row: linked, wavelength, workingDistance, mode }, reset };
 }
 
 // The table retains the signed wave-angle convention. Place each grating
