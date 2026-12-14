@@ -45,6 +45,12 @@ assert.equal(formatNumber('1.2'), '1.2');
 assert.equal(formatNumber('1.23'), '1.23');
 assert.equal(formatNumber('1.299'), '1.3');
 assert.equal(formatNumber('.00001'), '1e-5');
+for (const literal of ['1.5e-3', '1.5625e-2', '-2.0E+3', '4E0', '.35e1']) {
+  assert.equal(formatNumber(literal), literal);
+  assert.equal(formatNumber(literal, 6), literal);
+  assert.equal(numberValue({ value: literal, dataset: {} }), Number(literal));
+}
+assert.equal(numberValue({ value: '1.5e-3 * (1 + var)', dataset: {} }), 1.5e-3 * 1.5);
 assert.equal(numberValue({ value: '23.09', dataset: { rawValue: '23.0940107676' } }), 23.0940107676);
 
 const rows = defaultRows().map(row => {
